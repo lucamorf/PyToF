@@ -3,41 +3,9 @@
 ########################################################
 
 """
-Debug plots, drawn when the option ``debug_plot`` is "show" or "save" (True
-means "save").
-
-There are two kinds of figures, each one a single figure with a few panels so
-that everything about one iteration can be checked at a glance:
-
-* :func:`debug_relax_plot`, once per iteration of ``relax_to_barotrope()`` or
-  ``relax_to_density()``: density, what changed with respect to the previous
-  iteration, pressure with the deviation between the rules, and the
-  convergence history. It is also drawn when the pressure comes out negative
-  or non-monotonic, which is where Simpson's rule fails for a density jump
-  (switch off the option ``simpson_check`` to see it).
-* :func:`debug_AlgoToF_plot`, once per iteration of the Theory of Figures
-  algorithm (``relax_to_shape()``, and twice per call from the relaxations
-  above): the volume integrals S_2j (or the primed S'_2j, see the option
-  ``debug_primed``) with Simpson's rule and the trapezoid rule side by side,
-  the stability check of Simpson's rule, the shape functions that go into the
-  step and the new figure functions.
-
-Colors: two quantities that are expected to agree (Simpson's and the
-trapezoid rule, the current and the previous iteration) share a color, in a
-dark and a light shade of the tab20 colors, the dark one drawn dotted and on
-top. In the Theory of Figures figure, black is used for what does not belong to
-an index j, blue for the check on S_0 (which is j = 0), and the color gives
-the index j otherwise.
-Panels that show the same quantity on the x axis share it.
-
-"show" displays the figures (inline in a notebook, in a window in a script),
-"save" writes PNG files called debug_relax_<name>_<i>.png and
-debug_AlgoToF_<i>.png into the current working directory, with the first
-unused i so that nothing is overwritten.
-
-This module is imported lazily (only when ``debug_plot`` is on), so
-matplotlib is not needed for normal use. The plot style is matplotlib's
-current one (set your own rcParams if you want a different look).
+Debug plots, drawn if the option debug_plot is "show" or "save" (True):
+one figure per iteration of the relaxation (debug_relax_plot) and one per
+iteration of the Theory of Figures algorithm (debug_algorithm_plot).
 """
 
 import os
@@ -47,9 +15,7 @@ import numpy as np
 from matplotlib.lines import Line2D
 from matplotlib.ticker import MaxNLocator
 
-# Simpson's rule is drawn first, so that the dotted trapezoid line is on top.
-# "shade" is the tab20 shade of a colored pair: 0 dark, 1 light. The dotted
-# line is the dark one for readability.
+# "shade" is the tab20 shade: 0 dark, 1 light.
 _SIMPSON = {"label": "Simpson", "linestyle": "-", "color": "k", "shade": 1}
 _TRAPEZOID = {
     "label": "trapezoid",
@@ -57,6 +23,10 @@ _TRAPEZOID = {
     "color": "0.65",
     "shade": 0,
 }
+
+# The relax figure is black and white: markers tell the curves
+# apart, and this gray is the solid line under a dotted black one.
+_GRAY = "0.65"
 
 # For quantities that are shown with one rule only:
 _PLAIN = {"linestyle": "-", "shade": 0}
@@ -77,8 +47,7 @@ def _normalized(y):
 
 def _emit(fig, mode, base_name):
     """
-    Show ``fig`` (mode "show") or save it as base_name_<i>.png with the first
-    unused i (any other mode), then close it.
+    Show the figure or save it as base_name_<i>.png, then close it.
     """
     if mode == "show":
         plt.show()
@@ -90,7 +59,7 @@ def _emit(fig, mode, base_name):
     plt.close(fig)
 
 
-def _panels(nrows, ncols, title, size=(3.6, 3.0)):
+def _panels(nrows, ncols, size=(3.6, 3.0)):
     """A figure with a grid of panels, returned as a 2D array of axes."""
     fig, axs = plt.subplots(
         nrows,
@@ -100,19 +69,12 @@ def _panels(nrows, ncols, title, size=(3.6, 3.0)):
         layout="constrained",
         squeeze=False,
     )
-    fig.suptitle(title, fontsize="large")
-    for ax in axs.flat:
-        ax.grid(alpha=0.3)
     return fig, axs
 
 
 def _share_x(axs, columns, skip=()):
     """
-    Let the panels of each column in ``columns`` share their x axis, which is
-    the same quantity in the whole column. Only the lowest panel of a column
-    keeps its tick labels (the caller sets its x label). ``skip`` lists
-    (row, column) of panels that do not take part, e.g. a text panel. Call
-    this before plotting.
+    Share the x axis within each of the given columns.
     """
     for c in columns:
         column = [axs[r, c] for r in range(axs.shape[0]) if (r, c) not in skip]
@@ -122,8 +84,19 @@ def _share_x(axs, columns, skip=()):
             ax.tick_params(labelbottom=False)
 
 
-def _set(ax, title, xlabel=None, ylabel=None, fontsize="medium"):
-    ax.set_title(title, fontsize=fontsize)
+def _set(ax, text, xlabel=None, ylabel=None, fontsize="medium"):
+    """Axis labels, and ``text`` inside the panel above the curves."""
+    if text:
+        bottom, top = ax.get_ylim()
+        ax.set_ylim(bottom, top + 0.25 * (top - bottom))  # room for the text
+        ax.text(
+            0.03,
+            0.97,
+            text,
+            transform=ax.transAxes,
+            va="top",
+            fontsize=fontsize,
+        )
     if xlabel:
         ax.set_xlabel(xlabel)
     if ylabel:
@@ -147,7 +120,6 @@ def _note(ax, text, **kwargs):
 def _info_panel(ax, lines):
     """A panel that only holds text, one entry per line."""
     ax.axis("off")
-    ax.grid(False)
     ax.text(0, 1, "\n".join(lines), va="top", family="monospace", fontsize=9)
 
 
@@ -160,23 +132,14 @@ def _mode(value):
 
 def debug_relax_plot(tof, convergence=None, failure=False):
     """
-    One figure with the state of a relax_to_barotrope() or relax_to_density()
-    iteration, drawn after the iteration (``convergence``) or when the
-    pressure is invalid (``failure``). The panels of a column share the x axis
-    r/R.
+    State of one iteration of relax_to_barotrope() or relax_to_density().
 
-    Parameters
-    ----------
-    tof:          PyToF object, see ClassToF.py.
-    convergence:  (drot, dJ, drho) of the iteration just finished. It is added
-                  to the convergence history. None if the figure is drawn in
-                  the middle of an iteration.
-    failure:      True if drawn because the pressure is invalid: the
-                  densities have not been updated yet and both integration
-                  rules are shown.
+    tof:         ToF object.
+    convergence: (drot, dJ, drho) of the finished iteration.
+    failure:     True if the pressure is invalid.
     """
 
-    from PyToF.FunctionsToF import _pressure_profile
+    from PyToF.solvers import _pressure_profile
 
     name = getattr(tof, "_debug_name", "relax")
     iteration = getattr(tof, "_debug_iteration", 0)
@@ -188,11 +151,10 @@ def debug_relax_plot(tof, convergence=None, failure=False):
     runs = [h for h in history if h["convergence"] is not None]
 
     r = tof.li / tof.li[0]
-    rho = tof.rhoi / 1000  # g/cm^3
+    rho = tof.rhoi / 1000  # g cm^-3
     P = tof.Pi / 1e5  # bar
 
     fig = plt.figure(figsize=(10.4, 8.4), dpi=_DPI, layout="constrained")
-    fig.suptitle(f"relax_to_{name}, iteration {iteration}", fontsize="large")
     grid = fig.add_gridspec(3, 2, height_ratios=[3, 1, 2.2])
     axs = np.empty((3, 2), dtype=object)
     for row in range(2):
@@ -200,27 +162,25 @@ def debug_relax_plot(tof, convergence=None, failure=False):
             axs[row, col] = fig.add_subplot(
                 grid[row, col], sharex=axs[0, col] if row else None
             )
-            axs[row, col].grid(alpha=0.3)
     for col in range(2):
         axs[0, col].tick_params(labelbottom=False)
     axs[2, 0] = fig.add_subplot(grid[2, 0])
-    axs[2, 0].grid(alpha=0.3)
     axs[2, 1] = fig.add_subplot(grid[2, 1])
 
     # Density, with the previous iteration for comparison:
     ax = axs[0, 0]
     if previous is not None:
         ax.plot(
-            r, previous["rho"] / 1000, color=_color(0, 1), label="previous"
+            r, previous["rho"] / 1000, color=_GRAY, label="previous"
         )
     ax.plot(
         r,
         rho,
-        color=_color(0, 0),
+        color="k",
         linestyle=":",
         label="current",
     )
-    _set(ax, "", None, r"density $\rho$ [g/cm$^3$]")
+    _set(ax, "", None, r"density $\rho$ [g cm$^{-3}$]")
     ax.legend(frameon=False)
 
     # Where the density still changes:
@@ -230,13 +190,13 @@ def debug_relax_plot(tof, convergence=None, failure=False):
     elif previous is not None:
         with np.errstate(divide="ignore", invalid="ignore"):
             change = np.abs(tof.rhoi[1:] / previous["rho"][1:] - 1)
-        ax.semilogy(r[1:], np.maximum(change, 1e-17), color=_color(0, 0))
+        ax.semilogy(r[1:], np.maximum(change, 1e-17), color="k")
     else:
         _note(ax, "no previous iteration")
     _set(
         ax,
         "",
-        "mean radius $r/R$",
+        r"volumetric mean radius $l / l_\mathrm{max}$",
         r"$|\rho/\rho_\mathrm{previous} - 1|$",
     )
 
@@ -250,7 +210,7 @@ def debug_relax_plot(tof, convergence=None, failure=False):
         ax.plot(
             r,
             profiles[rule["label"]] / 1e5,
-            color=_color(1, rule["shade"]),
+            color=_GRAY if rule is _SIMPSON else "k",
             linestyle=rule["linestyle"],
             label=rule["label"],
         )
@@ -265,13 +225,13 @@ def debug_relax_plot(tof, convergence=None, failure=False):
     if len(profiles) == 2:
         with np.errstate(divide="ignore", invalid="ignore"):
             deviation = np.abs(profiles["Simpson"] / profiles["trapezoid"] - 1)
-        ax.semilogy(r, np.maximum(deviation, 1e-17), color=_color(1, 0))
+        ax.semilogy(r, np.maximum(deviation, 1e-17), color="k")
     else:
         _note(ax, "Simpson's rule not in use")
     _set(
         ax,
         "",
-        "mean radius $r/R$",
+        r"volumetric mean radius $l / l_\mathrm{max}$",
         r"$|P_\mathrm{Simpson}/P_\mathrm{trapezoid} - 1|$",
     )
 
@@ -279,14 +239,19 @@ def debug_relax_plot(tof, convergence=None, failure=False):
     ax = axs[2, 0]
     if runs:
         k = np.arange(len(runs)) + 1
-        for i, (label, marker) in enumerate(
-            (("drot", "o"), ("dJ", "s"), ("drho", "^"))
+        for i, (label, marker, size) in enumerate(
+            (("drot", "o", 7), ("dJ", "s", 7), ("drho", "^", 12))
         ):
             ax.semilogy(
                 k,
                 [max(h["convergence"][i], 1e-17) for h in runs],
                 marker=marker,
-                color=_color(2 + i, 0),
+                color="k",
+                # equal values stay visible: the large triangle lies below,
+                # and the white edge sets the circle off from it
+                markersize=size,
+                markeredgecolor="white",
+                zorder=2 if label == "drho" else 3,
                 label=label,
             )
         ax.legend(frameon=False)
@@ -306,11 +271,12 @@ def debug_relax_plot(tof, convergence=None, failure=False):
     # Text, for what is not shown in the panels:
     opts = tof.opts
     lines = [
+        f"relax_to_{name}, iteration {iteration}",
         f"in use: {'Simpson' if tof.simpson_in_use else 'trapezoid'}",
         f"N = {len(r)}, order = {opts['order']}",
-        f"central density: {tof.rhoi[-1]:.1f} kg/m^3",
+        f"central density: {rho[-1]:.3f} g cm^-3",
         f"central pressure: {P[-1]:.3e} bar",
-        f"surface density: {tof.rhoi[0]:.1f} kg/m^3",
+        f"surface density: {rho[0]:.3f} g cm^-3",
         f"surface pressure: {P[0]:.3e} bar",
     ]
     if convergence is not None:
@@ -328,15 +294,12 @@ def debug_relax_plot(tof, convergence=None, failure=False):
     _emit(fig, _mode(tof.opts["debug_plot"]), f"debug_relax_{name}")
 
 
-# --------------------------------------------------------------- AlgoToF
+# --------------------------------------------------------------- algorithm.py
 
 
 def _plot_rules(ax, x, curves_of_rule, rules):
     """
-    The curves of every rule, one line per index j in the dark (Simpson) or
-    light (trapezoid) shade of the color of j. Simpson's rule comes first, so
-    the dotted trapezoid line is drawn on top of it. ``curves_of_rule(rule)``
-    returns a 2D array with one row per j.
+    One line per index j and integration rule.
     """
     for rule in rules:
         for j, y in enumerate(curves_of_rule(rule)):
@@ -349,7 +312,7 @@ def _plot_rules(ax, x, curves_of_rule, rules):
             )
 
 
-def debug_AlgoToF_plot(
+def debug_algorithm_plot(
     z,
     domain,
     fs,
@@ -364,30 +327,12 @@ def debug_AlgoToF_plot(
     primed=False,
 ):
     """
-    One figure with the state of one iteration of AlgoToF.Algorithm. The
-    volume integrals are calculated with both Simpson's rule (solid) and the
-    trapezoid rule (dotted), whichever is in use, to see where they differ.
-    The panels in the two left columns share the x axis z.
-
-    Parameters
-    ----------
-    z:            Normalized radii, innermost first.
-    domain:       Densities divided by the mean density, rho / rho_bar.
-    fs:           Shape functions f_2j, followed by the primed f'_2j, see
-                  arXiv:1708.06177v1.
-    ss:           Figure functions s_2j after the iteration.
-    Js:           Gravitational moments after the iteration.
-    old_Js:       Gravitational moments of the previous iteration.
-    order:        Order of the theory of figures.
-    iteration:    Step of the algorithm (0, 1, ...), for the title.
-    use_simpson:  Whether the algorithm uses Simpson's rule.
-    mode:         "show" or "save", see the module docstring.
-    label:        Added to the title, e.g. the relaxation it belongs to.
-    primed:       If False, show the volume integrals S_2j, if True the
-                  primed ones S'_2j (the stability check is always on S_0).
+    State of one iteration of algorithm.Algorithm, with Simpson's rule and the
+    trapezoid rule. For the arguments see Algorithm(), mode is "show" or
+    "save" and primed selects the volume integrals S'_2j.
     """
 
-    from PyToF.AlgoToF import _integrals, _volume_integrals
+    from PyToF.algorithm import _integrals, _volume_integrals
 
     n_j = order + 1
     j = np.arange(n_j)
@@ -409,12 +354,7 @@ def debug_AlgoToF_plot(
         }
     trapezoid = results["trapezoid"]
 
-    title = "AlgoToF"
-    if label:
-        title += f", {label}"
-    title += f", step {iteration}"
-    title += f" (using {'Simpson' if use_simpson else 'trapezoid rule'})"
-    fig, axs = _panels(2, 3, title, size=(4.2, 3.4))
+    fig, axs = _panels(2, 3, size=(4.2, 3.4))
     _share_x(axs, (0, 1))
 
     # The density slope, which enters the integrands of Simpson's rule, and
@@ -442,7 +382,7 @@ def debug_AlgoToF_plot(
         ax,
         r"$S_0(z)=\frac{m(z)}{M z^3}$, must satisfy"
         r" $\mathrm{d}S_0/\mathrm{d}z\leq 0$",
-        "normalized radius $z$",
+        r"$z = l / l_\mathrm{max}$",
         r"d$S_0$/d$z$",
     )
 
@@ -487,7 +427,7 @@ def debug_AlgoToF_plot(
         axs[1, 1],
         r"$r_z(\vartheta)=z\,(1+\Sigma)$, "
         r"$\Sigma=\sum_j s_{2j}(z)P_{2j}(\cos\vartheta)$",
-        "normalized radius $z$",
+        r"$z = l / l_\mathrm{max}$",
         "$s_{2j}$ / max |$s_{2j}$|",
     )
 
@@ -508,7 +448,7 @@ def debug_AlgoToF_plot(
             else r"$f_{2j}(z)=\frac{3}{2(2j+3)}\int_{-1}^{1}\mathrm{d}\mu"
             r"\,P_{2j}(\mu)(1+\Sigma)^{2j+3}$"
         ),
-        "normalized radius $z$",
+        r"$z = l / l_\mathrm{max}$",
         (
             r"$f^\prime_{2j}$ / max |$f^\prime_{2j}$|"
             if primed
@@ -518,7 +458,8 @@ def debug_AlgoToF_plot(
 
     # Text and the legend of the colors:
     ax = axs[1, 2]
-    lines = [
+    lines = [label] if label else []
+    lines += [
         f"step {iteration}",
         f"in use: {'Simpson' if use_simpson else 'trapezoid'}",
         f"max |dJ/J|: {_max_change(Js, old_Js):.1e}",
@@ -546,7 +487,7 @@ def debug_AlgoToF_plot(
         title_fontsize="small",
     )
 
-    _emit(fig, _mode(mode), "debug_AlgoToF")
+    _emit(fig, _mode(mode), "debug_algorithm")
 
 
 def _max_change(new, old):

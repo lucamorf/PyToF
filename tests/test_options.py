@@ -5,8 +5,8 @@ import pickle
 import numpy as np
 import pytest
 
-from PyToF import ClassToF
-from PyToF.messages import RenamedWarning
+from PyToF import ToF
+from PyToF.messages import PyToFWarning, RenamedWarning
 from PyToF.options import Options
 from tests.cases import jupiter_polytrope
 
@@ -20,14 +20,14 @@ def test_defaults_are_the_wisdom_hubbard_jupiter():
     assert opts["R_phys"] == [71492000, "equatorial"]
     assert opts["M_phys"] == 126686536.1 * (1000) ** 3 / 6.6738480e-11
     assert opts["baro_param"] is None
-    assert opts["alphas"].shape == (12,)
+    assert opts["Cs"].shape == (12,)
 
 
 def test_array_defaults_are_not_shared_between_instances():
     a, b = Options(), Options()
-    a["alphas"][0] = 1.0
+    a["Cs"][0] = 1.0
     a["R_phys"][0] = 1.0
-    assert b["alphas"][0] == 0.0
+    assert b["Cs"][0] == 0.0
     assert b["R_phys"][0] == 71492000
 
 
@@ -64,7 +64,7 @@ def test_options_can_be_pickled():
 
 def test_unknown_option_suggests_the_right_name():
     with pytest.raises(TypeError, match="Did you mean 'verbosity'"):
-        ClassToF.ToF(Verbosity=2)
+        ToF(Verbosity=2)
 
 
 def test_unknown_name_cannot_be_read_or_written():
@@ -91,11 +91,11 @@ def test_unknown_name_cannot_be_read_or_written():
 )
 def test_invalid_values_are_rejected(kwargs, error):
     with pytest.raises(error):
-        ClassToF.ToF(**kwargs)
+        ToF(**kwargs)
 
 
 def test_validation_also_applies_after_construction():
-    X = ClassToF.ToF()
+    X = ToF()
     with pytest.raises(ValueError):
         X.opts["order"] = 5
     assert X.opts["order"] == 4
@@ -105,12 +105,12 @@ def test_validation_also_applies_after_construction():
 
 
 def test_reference_radius_defaults_to_the_physical_radius():
-    X = ClassToF.ToF(R_phys=[1e6, "mean"])
+    X = ToF(R_phys=[1e6, "mean"])
     assert X.opts["R_ref"] == 1e6
 
 
 def test_relaxing_does_not_change_options():
-    X = ClassToF.ToF(N=64, order=4)
+    X = ToF(N=64, order=4)
     before = {k: v for k, v in X.opts.items() if np.isscalar(v)}
     X.set_barotrope(lambda P, p: np.sqrt(P))
     X.relax_to_barotrope()
@@ -122,9 +122,7 @@ def test_relaxing_does_not_change_options():
 @pytest.mark.filterwarnings("ignore::PyToF.messages.AccuracyWarning")
 def test_simpson_fallback_is_state_not_an_option():
     N = 128
-    X = ClassToF.ToF(
-        N=N, M_phys=1e24, R_phys=[1e6, "mean"], Period=np.inf, order=4
-    )
+    X = ToF(N=N, M_phys=1e24, R_phys=[1e6, "mean"], Period=np.inf, order=4)
     assert X.simpson_in_use
     # A non-uniform grid forces the trapezoid rule:
     X.li = 1e6 * np.linspace(1, 1e-3, N) ** 1.5
@@ -159,17 +157,7 @@ def test_every_option_is_documented_and_grouped():
 
 # ---------------------------------------------------------- renamed options
 
-RENAMED = {
-    "MaxIterShape": "max_iter_relax_shape",
-    "MaxIterUpdate": "max_iter_density_update",
-    "MaxIterBar": "max_iter_relax_barotrope",
-    "MaxIterDen": "max_iter_relax_density",
-    "max_iter_shape": "max_iter_relax_shape",
-    "max_iter_update": "max_iter_density_update",
-    "max_iter_barotrope": "max_iter_relax_barotrope",
-    "max_iter_density": "max_iter_relax_density",
-    "baro_param_init": "baro_param",
-}
+RENAMED = {"alphas": "Cs"}
 
 
 @pytest.mark.parametrize("old, new", RENAMED.items())
@@ -188,31 +176,35 @@ def test_old_option_names_still_work_but_warn(old, new):
         getattr(opts, old)
 
 
-def test_old_names_work_as_constructor_keywords():
-    with pytest.warns(
-        RenamedWarning, match="max_iter_relax_barotrope"
-    ) as record:
-        X = ClassToF.ToF(N=64, MaxIterBar=7)
+def test_old_name_works_as_constructor_keyword():
+    with pytest.warns(RenamedWarning, match="Cs") as record:
+        X = ToF(N=64, alphas=[1.0])
     assert record[0].filename == __file__
-    assert X.opts["max_iter_relax_barotrope"] == 7
+    assert X.opts["Cs"] == [1.0]
 
 
 def test_setting_an_old_name_changes_the_new_option():
     opts = Options()
     with pytest.warns(RenamedWarning):
-        opts["MaxIterShape"] = 5
-    assert opts["max_iter_relax_shape"] == 5
+        opts["alphas"] = [2.0]
+    assert opts["Cs"] == [2.0]
 
 
 def test_old_and_new_name_together_are_rejected():
     with pytest.warns(RenamedWarning):
         with pytest.raises(TypeError, match="same option"):
-            Options.from_kwargs(MaxIterBar=3, max_iter_relax_barotrope=4)
+            Options.from_kwargs(alphas=[1.0], Cs=[1.0])
 
 
 def test_membership_accepts_old_names_quietly():
-    assert "MaxIterBar" in Options()
+    assert "alphas" in Options()
     assert "NoSuchOption" not in Options()
+
+
+@pytest.mark.parametrize("name", ["MaxIterBar", "baro_param_init"])
+def test_removed_names_are_rejected(name):
+    with pytest.raises(TypeError, match="not a PyToF option"):
+        ToF(**{name: 5})
 
 
 def test_new_names_do_not_warn():
@@ -227,11 +219,11 @@ def test_new_names_do_not_warn():
         assert opts.max_iter_relax_barotrope == 3
 
 
-# -------------------------------------------------- renamed attributes
+# -------------------------------------------------------------- the object
 
 
 def test_reset_restores_a_fresh_object():
-    fresh = ClassToF.ToF(N=64, order=4, R_ref=71492000)
+    fresh = ToF(N=64, order=4, R_ref=71492000)
     X = jupiter_polytrope(4, 64)
     assert not np.array_equal(X.Js, fresh.Js)  # it really was used
 
@@ -243,34 +235,6 @@ def test_reset_restores_a_fresh_object():
         assert getattr(X, name) == getattr(fresh, name)
 
 
-def test_old_method_name_still_works_but_warns():
-    X = ClassToF.ToF(N=32)
-    with pytest.warns(RenamedWarning, match="reset"):
-        X._set_IC()
-
-
-@pytest.mark.parametrize(
-    "old, new",
-    [
-        ("Js_error", "Js_errors"),
-        ("ss", "figure_functions"),
-        ("SS", "volume_integrals"),
-    ],
-)
-def test_old_attribute_names_still_work_but_warn(old, new):
-    X = jupiter_polytrope(4, 32)
-
-    with pytest.warns(RenamedWarning, match=new) as record:
-        value = getattr(X, old)
-    assert record[0].filename == __file__  # points at the user's line
-    assert value is getattr(X, new)
-
-    replacement = [np.zeros(3)]
-    with pytest.warns(RenamedWarning):
-        setattr(X, old, replacement)
-    assert getattr(X, new) is replacement
-
-
 def test_figure_functions_and_volume_integrals_are_filled_by_relaxing():
     X = jupiter_polytrope(7, 64)
     assert len(X.figure_functions) == 8  # s_n for n = 0, 2, ..., 2 * order
@@ -280,22 +244,21 @@ def test_figure_functions_and_volume_integrals_are_filled_by_relaxing():
     assert np.any(X.figure_functions[1] != 0)
 
 
-def test_baro_param_calc_is_an_alias_of_the_option():
-    X = ClassToF.ToF(N=32, baro_param=[2.0])
-
-    with pytest.warns(RenamedWarning, match="baro_param") as record:
-        value = X.baro_param_calc
-    assert record[0].filename == __file__
-    assert value == [2.0]
-
-    with pytest.warns(RenamedWarning):
-        X.baro_param_calc = [3.0]
-    assert X.opts["baro_param"] == [3.0]
-
-
 def test_barotrope_parameter_set_after_construction_is_used():
-    X = ClassToF.ToF(N=32, R_ref=71492000)
+    X = ToF(N=32, R_ref=71492000)
     X.opts["baro_param"] = [1.0]
     X.set_barotrope(lambda P, K: (P / K[0]) ** 0.5)
     X.relax_to_barotrope()
     assert np.all(np.isfinite(X.Js))
+
+
+def test_short_Cs_is_padded_with_zeros():
+    """Cs may be shorter than 12 entries, also as a plain list."""
+    short = jupiter_polytrope(4, 64, Cs=[0.0, 1e5])
+    full = np.zeros(12)
+    full[1] = 1e5
+    np.testing.assert_array_equal(
+        short.Js, jupiter_polytrope(4, 64, Cs=full).Js
+    )
+    with pytest.warns(PyToFWarning, match="differential rotation"):
+        short.get_Js_errors()

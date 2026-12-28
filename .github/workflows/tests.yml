@@ -33,4 +33,4 @@ jobs:
         with: {python-version: "3.13"}
       - run: pip install -e ".[dev]"
       - run: pytest
-      - run: ruff check PyToF tests --exclude PyToF/PlotDebugToF.py
+      - run: ruff check PyToF tests --exclude PyToF/debug_plots.py

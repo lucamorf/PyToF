@@ -4,13 +4,13 @@ import warnings
 
 import numpy as np
 
-from PyToF import ClassToF
+from PyToF import ToF
 from PyToF.history import ConvergenceHistory
 from tests.cases import R_JUPITER, jupiter_polytrope, polytrope_n1
 
 
 def test_history_is_none_until_a_relaxation_and_after_reset():
-    X = ClassToF.ToF(N=64, R_ref=R_JUPITER)
+    X = ToF(N=64, R_ref=R_JUPITER)
     assert X.history is None
     X.set_barotrope(lambda P, param=None: np.sqrt(P))
     X.relax_to_barotrope()
@@ -20,7 +20,7 @@ def test_history_is_none_until_a_relaxation_and_after_reset():
 
 
 def test_history_matches_the_returned_iterations_and_final_result():
-    X = ClassToF.ToF(N=128, order=4, R_ref=R_JUPITER)
+    X = ToF(N=128, order=4, R_ref=R_JUPITER)
     X.set_barotrope(polytrope_n1)
     n_iterations = X.relax_to_barotrope()
     h = X.history
@@ -38,7 +38,7 @@ def test_history_matches_the_returned_iterations_and_final_result():
 
 
 def test_history_of_a_run_that_hits_the_limit_is_not_converged():
-    X = ClassToF.ToF(N=64, R_ref=R_JUPITER, max_iter_relax_barotrope=3)
+    X = ToF(N=64, R_ref=R_JUPITER, max_iter_relax_barotrope=3)
     X.set_barotrope(lambda P, param=None: np.sqrt(P))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

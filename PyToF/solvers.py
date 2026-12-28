@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import scipy
 
-import PyToF.AlgoToF as AlgoToF
+import PyToF.algorithm as algorithm
 from PyToF.history import ConvergenceHistory
 from PyToF.messages import (
     AccuracyWarning,
@@ -24,6 +24,9 @@ from PyToF.messages import (
 
 # Iteration of _relax() in which _check_surface_slope() looks at the densities:
 SURFACE_CHECK_ITERATION = 3
+
+# Tolerances this tight never limit the error estimates of get_Js_errors():
+TIGHT_TOLERANCE = 1e-10
 
 
 def _mass_int(tof):
@@ -152,9 +155,9 @@ def _pressurize(tof):
     assuming hydrostatic equilibrium.
     """
 
-    # The potential is positive (GM/r for a point mass), so dP = rho dU:
+    # The potential is negative (-GM/r for a point mass), so dP = -rho dU:
     tof.U = (
-        tof.opts["G"]
+        -tof.opts["G"]
         * tof.opts["M_phys"]
         / tof.li[0] ** 3
         * tof.li**2
@@ -166,7 +169,7 @@ def _pressurize(tof):
     invalid = not (tof.Pi >= 0).all() or not (np.diff(tof.Pi) >= 0).all()
 
     if invalid and tof.opts["debug_plot"]:
-        from PyToF.PlotDebugToF import debug_relax_plot
+        from PyToF.debug_plots import debug_relax_plot
 
         debug_relax_plot(tof, failure=True)
 
@@ -194,12 +197,10 @@ def _pressurize(tof):
 
 def _pressure_profile(tof, use_simpson):
     """
-    Pressure at the level surfaces from the potential tof.U and the densities
-    tof.rhoi by hydrostatic equilibrium, dP = rho dU, integrated from the
-    surface pressure P0 inwards with Simpson's rule or the trapezoid rule.
+    Pressure from hydrostatic equilibrium, dP = -rho dU.
     """
 
-    integrand = tof.rhoi * np.gradient(tof.U, tof.li, edge_order=2)
+    integrand = tof.rhoi * np.gradient(-tof.U, tof.li, edge_order=2)
 
     if use_simpson:
         return tof.opts["P0"] - scipy.integrate.cumulative_simpson(
@@ -213,22 +214,9 @@ def _pressure_profile(tof, use_simpson):
 
 def _check_surface_slope(tof):
     """
-    Warn if the density has an infinite slope at the surface. Near the surface
-    rho ~ c s^n with s the distance from it; on the equidistant grid the first
-    three points (s = 0, h, 2h) give (rho[2] - rho[1]) / (rho[1] - rho[0]) =
-    2^n - 1, so n = log2(1 + that ratio). n = 1 for a finite slope, n < 1 for
-    an infinite one, which Simpson's rule handles badly (it integrates
-    np.gradient(rho)).
-
-    Called once per relaxation in iteration SURFACE_CHECK_ITERATION, not in
-    the first: the first densities follow from the pressure of the starting
-    profile and show an exponent 2n / (n + 1) instead of n. By the third the
-    estimate has settled; it stays slightly below the true n
-    for n < 1 (0.86 for n = 0.8), so the default limit 0.9 flags n of about
-    0.85 and below, which are the cases that converge badly. A surface
-    pressure P0 much above ~1e6 Pa hides the singularity from the three
-    outermost points (the estimate tends to 1), without curing the slow
-    convergence.
+    Warns if the density has an infinite slope at the surface, i.e. if the
+    exponent n of rho ~ (R - r)^n, estimated from the three outermost points,
+    is below surface_exponent_warn. A large P0 hides the singularity.
     """
 
     threshold = tof.opts["surface_exponent_warn"]
@@ -286,9 +274,7 @@ def _apply_atmosphere(tof):
     # the model:
     index = np.arange(tof.opts["N"])[tof.Pi > tof.opts["atmosphere_until"]][0]
     old_index = tof.atmosphere_index
-    # Follow the pressures, but stop following (and only let the transition
-    # move inwards) as soon as it reverses direction: a transition that
-    # flips between two level surfaces never converges.
+    # Lock the transition once it reverses, else it may never converge:
     step = index - old_index
     if step * tof._atmosphere_last_step < 0:
         tof._atmosphere_locked = True
@@ -321,10 +307,7 @@ def _apply_atmosphere(tof):
 
 def _check_atmosphere(tof):
     """
-    Warns if the atmosphere model extends more than one level surface deeper
-    than atmosphere_until, which happens if the transition moved inwards early
-    on (when the pressures were still inaccurate) and was then locked. One
-    level surface of slack is the resolution of the grid.
+    Warns if the atmosphere extends deeper than atmosphere_until.
     """
 
     index = tof.atmosphere_index
@@ -341,8 +324,7 @@ def _check_atmosphere(tof):
 
 def _warn_not_converged_drho(tof, drho):
     """
-    Warns that the densities did not converge within max_iter_density_update
-    iterations.
+    Warns that the densities did not converge.
     """
 
     warn(
@@ -358,8 +340,7 @@ def _warn_not_converged_drho(tof, drho):
 
 def _warn_not_converged(tof, drot, dJs, drho, max_iter_name):
     """
-    Warns that the rotational parameter, the Js or the densities did not
-    converge within the number of iterations given by opts[max_iter_name].
+    Warns that the relaxation did not converge.
     """
 
     quantities = [
@@ -384,21 +365,13 @@ def _warn_not_converged(tof, drot, dJs, drho, max_iter_name):
 
 def get_Js_errors(self):
     """
-    Fills self.Js_errors with error estimates for the gravitational moments
-    Js calculated by the Theory of Figures. They are absolute errors (in the
-    units of Js; divide by abs(Js) for the relative errors, which is what the
-    tables store), based on the convergence study of accuracy/accuracy.ipynb
-    (tables PyToF/accuracy_data_*.npz). Not called automatically: call it
-    after relax_to_shape(), relax_to_barotrope() or relax_to_density(). Not
-    available with differential rotation or a non-equidistant grid (warns
-    instead).
-
-    The tables belong to the integration rule that is in use: Simpson's rule,
-    unless the option use_simpson is False or PyToF fell back to the
-    trapezoid rule (see ToF.simpson_in_use), which is less accurate.
+    Fills self.Js_errors with absolute error estimates of the Js, based on
+    accuracy/accuracy.ipynb. Not available with differential rotation or a
+    non-equidistant grid. Warns if the last relaxation did not converge or its
+    tolerances are too loose.
     """
 
-    if max(abs(self.opts["alphas"])) != 0:
+    if np.any(self.opts["Cs"]):
         warn(
             "Accuracy when using differential rotation is unknown. "
             "PyToF provides no error estimates."
@@ -430,7 +403,7 @@ def get_Js_errors(self):
     elif self.opts["order"] == 10:
         rel_error = rel_error_10
 
-    # Negative n_bin is equivalent to n_bin = N, see AlgoToF.py:
+    # Negative n_bin is equivalent to n_bin = N, see algorithm.py:
     n_bin = self.opts["n_bin"]
     if n_bin < 0:
         n_bin = self.opts["N"]
@@ -439,6 +412,7 @@ def get_Js_errors(self):
     mask = Ns_n_bins[:, 1] >= 4
     points = Ns_n_bins[mask, :]
 
+    estimates = []
     for i, J in enumerate(self.Js):
         if i != 0:
             values = rel_error[:, i - 1, :].reshape(-1)[mask]
@@ -446,20 +420,64 @@ def get_Js_errors(self):
                 np.log2(points), np.log10(values)
             )
 
-            self.Js_errors[i] = abs(
-                J
-                * 10
-                ** err_func(
-                    np.log2(self.opts["N"]),
-                    np.log2(n_bin),
-                )
+            estimate = 10 ** err_func(
+                np.log2(self.opts["N"]),
+                np.log2(n_bin),
             )
+            estimates.append(float(estimate))
+            self.Js_errors[i] = abs(J * estimate)
 
             if np.isnan(self.Js_errors[i]):
                 warn(
                     "Tuple (N, n_bin) outside range that has been tested for "
                     "accuracy. PyToF provides no error estimates."
                 )
+
+    _check_relaxation(self, estimates)
+
+
+def _check_relaxation(tof, estimates):
+    """
+    Warns if the last relaxation is not good enough for the estimates.
+    """
+
+    if tof._last_relaxation is None:
+        return
+
+    converged, tolerance, name = tof._last_relaxation
+
+    if not converged:
+        warn(
+            "The last relaxation did not converge: the error estimates do not "
+            "apply and the true errors may be much larger.",
+            AccuracyWarning,
+            stacklevel=3,
+        )
+
+    if not estimates or np.all(np.isnan(estimates)):
+        return
+
+    smallest = np.nanmin(estimates)
+    if tolerance > TIGHT_TOLERANCE and tolerance > smallest / 10:
+        warn(
+            "{name} = {tolerance:.0e} is too loose for errors down to "
+            "{smallest:.0e}: the true errors may be much larger. Tighten the "
+            "tolerances and relax again.",
+            AccuracyWarning,
+            stacklevel=3,
+            name=name,
+            tolerance=tolerance,
+            smallest=smallest,
+        )
+
+
+def _record_relaxation(tof, converged, names):
+    """
+    Stores convergence and loosest tolerance for get_Js_errors().
+    """
+
+    name = max(names, key=lambda key: tof.opts[key])
+    tof._last_relaxation = (bool(converged), tof.opts[name], name)
 
 
 def get_r_l_mu(self, mu):
@@ -488,13 +506,13 @@ def get_U_l_mu(self, mu):
     This function returns an array with shape (self.opts['N'], length(mu))
     that stores the values of the potential U that is defined in equation (B.3)
     from arXiv:1708.06177v1 for each l and each mu. As for self.U, the sign is
-    such that the potential of a point mass is +GM/r.
+    such that the potential of a point mass is -GM/r.
 
     mu: Array of cos(theta) values where theta is the colatitude.
     """
 
     return (
-        self.opts["G"]
+        -self.opts["G"]
         * self.opts["M_phys"]
         / self.li[0] ** 3
         * np.outer(self.li**2 * self.A0, np.ones_like(mu))
@@ -544,23 +562,13 @@ def get_NMoI(self, N=1000):
 
 def get_Kn(self, n, bs=None, rtol=None, atol=None):
     """
-    This function returns arrays r, T_n and K_n. K_n(r) is the Love function
-    of n-th degree based on solving a differential equation for T_n(r).
+    This function returns arrays l, T_n and K_n. K_n(l) is the Love function
+    of n-th degree based on solving a differential equation for T_n(l).
 
     n: An integer greater or equal to two, determines Love function degree.
     bs: An array that contains the radii of all density discontinuities
-        inside the planet. A discontinuity at the surface (a nonzero density
-        at the outermost level surface) is taken into account automatically.
-    rtol, atol: Relative and absolute tolerance of the ODE solver
-        scipy.integrate.solve_ivp. None (default) keeps the SciPy defaults
-        (1e-3 and 1e-6), which are loose: tighten them, e.g. rtol=1e-8,
-        atol=1e-10, if the grid (N), not the ODE solver, should limit the
-        accuracy.
-
-    A density jump is not integrated over as a steep gradient: the grid cells
-    around each radius in bs are removed from the density derivative, which
-    then belongs to the continuous part of the profile, and the jump enters
-    through its boundary condition for T_n'.
+        inside the planet.
+    rtol, atol: Tolerances of scipy.integrate.solve_ivp.
     """
 
     # Assure that the potential has been calculated for the current density
@@ -568,9 +576,9 @@ def get_Kn(self, n, bs=None, rtol=None, atol=None):
     _pressurize(self)
 
     # Get smallest and largest radius:
-    r0 = self.li[-1]
+    l0 = self.li[-1]
     R = self.li[0]
-    if not r0 < R:
+    if not l0 < R:
         raise ValueError(
             "The level surfaces must be ordered from the outside (li[0]) "
             "inwards, but li[-1] is not smaller than li[0]."
@@ -578,10 +586,10 @@ def get_Kn(self, n, bs=None, rtol=None, atol=None):
 
     # Define array with all radii where boundary conditions apply:
     if bs is None:
-        bs = np.array([r0, R])
+        bs = np.array([l0, R])
     else:
         bs = np.concatenate(
-            (np.atleast_1d(r0), np.sort(np.atleast_1d(bs)), np.atleast_1d(R))
+            (np.atleast_1d(l0), np.sort(np.atleast_1d(bs)), np.atleast_1d(R))
         )
 
     # Grid index and size of every density jump:
@@ -598,18 +606,15 @@ def get_Kn(self, n, bs=None, rtol=None, atol=None):
             )
         )
 
-    # Calculate density and potential derivatives. The derivative of the
-    # density is that of its continuous part: the jumps, which np.gradient
-    # smears over the neighbouring grid points, enter via the boundary
-    # conditions below, and must not be counted twice.
+    # Derivatives of density (without the jumps) and potential:
     drho = np.gradient(self.rhoi, self.li)
     for k, _ in jumps:
         drho[k - 1 : k + 2] = 0.0
     rho_prime = scipy.interpolate.interp1d(self.li[::-1], drho[::-1])
-    # Gravitational acceleration g = -dU/dl, positive since U decreases
+    # Gravitational acceleration g = dU/dl, positive since U increases
     # outwards:
     g = scipy.interpolate.interp1d(
-        self.li[::-1], -np.gradient(self.U, self.li)[::-1]
+        self.li[::-1], np.gradient(self.U, self.li)[::-1]
     )
 
     # Tolerances only if given, so that None means the SciPy defaults:
@@ -629,19 +634,19 @@ def get_Kn(self, n, bs=None, rtol=None, atol=None):
         return [y[1], Q * y[0] - 2 / t * y[1]]
 
     # Initial condition:
-    y0 = [1.0, n / r0]
+    y0 = [1.0, n / l0]
 
     # Solve first part of the differential equation:
     sol = scipy.integrate.solve_ivp(
         rhs,
         (bs[0], bs[1]),
         y0,
-        max_step=(R - r0) / self.opts["N"],
+        max_step=(R - l0) / self.opts["N"],
         **tolerances,
     )
 
     # Store solutions:
-    r = sol.t
+    levels = sol.t
     T_n = sol.y[0]
     T_n_prime = sol.y[1]
 
@@ -651,8 +656,8 @@ def get_Kn(self, n, bs=None, rtol=None, atol=None):
         say(
             self.opts["verbosity"],
             2,
-            "Boundary condition applied at a radius of r/R={radius:.2f} "
-            "with a density jump of {jump:.2e} kg/m^3.",
+            "Boundary condition applied at a radius of l/R={radius:.2f} "
+            "with a density jump of {jump:.2e} kg m^-3.",
             radius=bs[i] / R,
             jump=delta_rho,
         )
@@ -669,12 +674,12 @@ def get_Kn(self, n, bs=None, rtol=None, atol=None):
             rhs,
             (bs[i], bs[i + 1]),
             y0,
-            max_step=(R - r0) / self.opts["N"],
+            max_step=(R - l0) / self.opts["N"],
             **tolerances,
         )
 
         # Store solutions:
-        r = np.concatenate((r, sol.t))
+        levels = np.concatenate((levels, sol.t))
         T_n = np.concatenate((T_n, sol.y[0]))
         T_n_prime = np.concatenate((T_n_prime, sol.y[1]))
 
@@ -691,9 +696,9 @@ def get_Kn(self, n, bs=None, rtol=None, atol=None):
     T_n_prime *= scale
 
     # Calculate Love function:
-    K_n = (T_n / R / g(R)) * (R / r) ** n - 1
+    K_n = (T_n / R / g(R)) * (R / levels) ** n - 1
 
-    return r, T_n, K_n
+    return levels, T_n, K_n
 
 
 def set_barotrope(self, fun):
@@ -711,8 +716,7 @@ def set_barotrope(self, fun):
 
 def _check_radius_consistency(tof):
     """
-    Warns if the radius provided via opts['R_phys'] differs from the radius of
-    the shape calculated by relax_to_shape().
+    Warns if the calculated radius differs from opts['R_phys'].
     """
 
     kind = tof.opts["R_phys"][1]
@@ -740,30 +744,51 @@ def _check_radius_consistency(tof):
         )
 
 
+def _check_inputs_set(tof, names, method):
+    """
+    Warns if an input has not been set since reset().
+    """
+
+    untouched = []
+    for name in names:
+        defaults = getattr(tof, "_untouched", {})
+        original, values = defaults.get(name, (None, None))
+        current = getattr(tof, name)
+        if current is original and np.array_equal(current, values):
+            untouched.append(f"ToF.{name}")
+
+    if untouched:
+        warn(
+            "{method}() is using the default value of {names}. Set these "
+            "to relax your own planet.",
+            PyToFWarning,
+            stacklevel=3,
+            method=method,
+            names=", ".join(untouched),
+        )
+
+
 def _relax_to_shape(tof, maxiter="default"):
     """
-    Runs AlgoToF.Algorithm on the current level surfaces and densities and
-    stores the results in tof. Returns the Algorithm output, which says
-    whether it converged, how many iterations it took and, as out.seconds,
-    how long. Does not warn, since relax_to_barotrope() and
-    relax_to_density() deliberately call this with a small maxiter.
+    Runs algorithm.Algorithm and stores the results in tof.
     """
 
     # Initialize variables:
-    alphas = np.zeros(len(tof.opts["alphas"]))
+    # algorithm.py reads 12 entries, a shorter Cs means that the rest is zero:
+    Cs = tof.opts["Cs"]
+    alphas = np.zeros(max(12, len(Cs)))
 
     if maxiter == "default":
         maxiter = tof.opts["max_iter_relax_shape"]
 
-    # Convert barotropic differential rotation parameters to Theory of Figures
-    # logic:
-    if np.any(tof.opts["alphas"]):
-        for i in range(len(alphas)):
+    # Convert C_2i (option Cs) to the unitless alpha_2i:
+    if np.any(tof.opts["Cs"]):
+        for i in range(len(Cs)):
             alphas[i] = (
                 2
                 * (i + 1)
                 * (tof.li[0]) ** (2 * i)
-                * tof.opts["alphas"][i]
+                * tof.opts["Cs"][i]
                 / (
                     (tof.m_rot_calc * tof.opts["G"] * tof.opts["M_phys"])
                     / tof.li[0] ** 3
@@ -775,7 +800,7 @@ def _relax_to_shape(tof, maxiter="default"):
     tic = time.time()
 
     # Implement the Theory of Figures:
-    tof.Js, out = AlgoToF.Algorithm(
+    tof.Js, out = algorithm.Algorithm(
         tof.li,
         tof.rhoi,
         tof.m_rot_calc,
@@ -789,19 +814,16 @@ def _relax_to_shape(tof, maxiter="default"):
         debug_primed=tof.opts["debug_primed"],
         simpson_check=tof.opts["simpson_check"],
         R_ref=tof.opts["R_ref"],
-        # AlgoToF wants the innermost level surface first:
+        # algorithm.py wants the innermost level surface first:
         ss_initial=[np.flip(s) for s in tof.figure_functions],
         alphas=alphas,
-        H=tof.opts["H"],
         use_simpson=tof.simpson_in_use,
     )
 
     # Measure ToF performance (reported by the callers):
     out.seconds = time.time() - tic
 
-    # Save results:
-    # AlgoToF orders its arrays from the innermost to the outermost level
-    # surface; ToF stores everything from the outermost inwards, like li:
+    # Save results, ordered from the outside inwards like li:
     tof.A0 = np.flip(out.A0)
     tof.figure_functions = [np.flip(s) for s in out.ss]
     tof.volume_integrals = [np.flip(S) for S in out.SS]
@@ -815,7 +837,7 @@ def _relax_to_shape(tof, maxiter="default"):
 
 def relax_to_shape(self, check_consistency=True, maxiter="default"):
     """
-    Calls Algorithm from AlgoToF until either the accuray given by
+    Calls Algorithm from algorithm.py until either the accuray given by
     self.opts['dJ_tol'] is fulfilled or maxiter is reached.
 
     check_consistency:  If True, checks whether the user provided radius is
@@ -825,7 +847,9 @@ def relax_to_shape(self, check_consistency=True, maxiter="default"):
                         uses the self.opts['max_iter_relax_shape'] value.
     """
 
+    _check_inputs_set(self, ("li", "rhoi", "m_rot_calc"), "relax_to_shape")
     out = _relax_to_shape(self, maxiter)
+    _record_relaxation(self, out.converged, ("dJ_tol",))
 
     say(
         self.opts["verbosity"],
@@ -860,15 +884,7 @@ def relax_to_shape(self, check_consistency=True, maxiter="default"):
 
 def _relax(self, update_densities, max_iter_name, name):
     """
-    Shared iteration of relax_to_barotrope() and relax_to_density(): calls
-    _relax_to_shape() and update_densities(self) alternately until the
-    tolerances dJ_tol, drot_tol and drho_tol are fulfilled or
-    self.opts[max_iter_name] is reached. Returns the number of iterations.
-
-    update_densities:   Function taking the ToF object and updating the
-                        pressure and the densities in place.
-    max_iter_name:      Name of the option limiting the iterations.
-    name:               Name used in messages, e.g. "barotrope".
+    Shared iteration of relax_to_barotrope() and relax_to_density().
     """
 
     # Measure ToF performance:
@@ -946,7 +962,7 @@ def _relax(self, update_densities, max_iter_name, name):
         drho = np.max(np.abs(self.rhoi[1:] / old_rho[1:] - 1))
 
         if self.opts["debug_plot"]:
-            from PyToF.PlotDebugToF import debug_relax_plot
+            from PyToF.debug_plots import debug_relax_plot
 
             debug_relax_plot(self, convergence=(drot, dJs, drho))
 
@@ -982,6 +998,9 @@ def _relax(self, update_densities, max_iter_name, name):
     toc = time.time()
     self._debug_label = None
     history.simpson_failed = self._simpson_failed
+    _record_relaxation(
+        self, history.converged, ("dJ_tol", "drot_tol", "drho_tol")
+    )
 
     # Warning if not converged:
     if iteration == self.opts[max_iter_name]:
@@ -1015,9 +1034,7 @@ def _relax(self, update_densities, max_iter_name, name):
 
 def _update_densities_given(tof):
     """
-    Update step of relax_to_density(): the densities are given, so only the
-    pressure follows from hydrostatic equilibrium, optionally followed by the
-    atmospheric model.
+    Update step of relax_to_density().
     """
 
     # Calculates the pressure values according to hydrostatic equilibrium:
@@ -1054,6 +1071,8 @@ def relax_to_density(self):
     self.opts['drho_tol'] is fulfilled or
     self.opts['max_iter_relax_density'] is reached.
     """
+
+    _check_inputs_set(self, ("li", "rhoi"), "relax_to_density")
 
     return _relax(
         self, _update_densities_given, "max_iter_relax_density", "density"

@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 
 from PyToF import ToF
-from PyToF.FunctionsToF import _check_atmosphere
 from PyToF.messages import AccuracyWarning, ConvergenceWarning
+from PyToF.solvers import _check_atmosphere
 
 
 def _planet(until=1e8, K_atmosphere=5e6):
@@ -23,9 +23,7 @@ def _planet(until=1e8, K_atmosphere=5e6):
 
 
 def test_transition_that_flips_between_two_level_surfaces_converges():
-    # Following the pressures freely, the transition alternated between two
-    # level surfaces for ever (2500 density updates, no convergence); once it
-    # reverses direction it is now locked.
+    # The transition used to alternate between two level surfaces:
     X = _planet()
     with warnings.catch_warnings():
         warnings.simplefilter("error", ConvergenceWarning)

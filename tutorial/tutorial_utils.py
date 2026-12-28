@@ -1,6 +1,5 @@
 """
-Small helpers shared by the tutorial notebooks. Nothing in here is needed to
-use PyToF; the functions only save a few lines of repeated setup.
+Small helpers shared by the tutorial notebooks.
 """
 
 import sys
@@ -16,9 +15,7 @@ from PyToF import ToF  # noqa: E402
 
 def jupiter(N=1024, order=4, **options):
     """
-    The Wisdom & Hubbard (2016) benchmark: a Jupiter-like single polytrope
-    (P = rho^2, i.e. rho = sqrt(P)), relaxed to hydrostatic equilibrium.
-    Extra keyword arguments are passed on to ToF().
+    Relaxed n=1 polytrope of Wisdom & Hubbard (2016).
     """
     X = ToF(N=N, order=order, R_ref=JUPITER_RADIUS, **options)
     X.set_barotrope(lambda P, param: np.sqrt(P))
@@ -28,14 +25,8 @@ def jupiter(N=1024, order=4, **options):
 
 def profiles(X):
     """
-    The four per-shell quantities that are usually plotted, as a dict of
-    arrays, ordered from the outermost shell inwards, like
-    X.li, X.rhoi and X.Pi.
-
-        "r":   mean radius of the shell divided by the outermost one
-        "m":   mass enclosed by the shell divided by the total mass
-        "rho": density in g/cm^3
-        "P":   pressure in bar
+    Radius, mass (both normalized), density in g cm^-3 and pressure in bar of
+    every level surface, from the outside inwards.
     """
     # Mass of every shell between two level surfaces, and the mass inside
     # each shell (cumulative sum from the centre outwards, O(N)):
@@ -52,7 +43,7 @@ def profiles(X):
 
 
 LABELS = {
-    "r": r"mean radius $l / l_\mathrm{max}$",
+    "r": r"volumetric mean radius $l / l_\mathrm{max}$",
     "m": r"enclosed mass $m / M$",
     "rho": r"density $\rho$ [g cm$^{-3}$]",
     "P": r"pressure $P$ [bar]",

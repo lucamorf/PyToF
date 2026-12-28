@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 
-from PyToF import ClassToF
-from PyToF.FunctionsToF import _mass_int
+from PyToF import ToF
+from PyToF.solvers import _mass_int
 from tests.cases import WH16_BESSEL, jupiter_polytrope
 
 
@@ -79,8 +79,8 @@ def test_get_r_l_mu_shape_and_poles():
 
 
 def test_public_api_surface():
-    # Guards the refactor of ClassToF (step 03): nothing may disappear.
-    X = ClassToF.ToF()
+    # Guards the refactor of the ToF class (step 03): nothing may disappear.
+    X = ToF()
     methods = [
         "relax_to_shape",
         "relax_to_barotrope",
@@ -112,22 +112,22 @@ def test_public_api_surface():
         assert hasattr(X, name), name
 
 
-def test_potential_is_positive_and_pressure_follows_dP_equals_rho_dU():
+def test_potential_is_negative_and_pressure_follows_dP_is_minus_rho_dU():
     X = jupiter_polytrope(4, N=256)
-    # Positive potential (+GM/r for a point mass) that grows towards the
-    # centre, so the gravitational acceleration -dU/dl is positive:
-    assert np.all(X.U > 0)
-    assert np.all(np.diff(X.U) > 0)  # li runs from the outside inwards
-    assert np.all(-np.gradient(X.U, X.li) > 0)
+    # Negative potential (-GM/r for a point mass) that falls towards the
+    # centre, so the gravitational acceleration dU/dl is positive:
+    assert np.all(X.U < 0)
+    assert np.all(np.diff(X.U) < 0)  # li runs from the outside inwards
+    assert np.all(np.gradient(X.U, X.li) > 0)
     # Order of magnitude: close to GM/R at the surface (the centrifugal part
     # makes the total potential of a fast rotator a bit larger):
     GM = X.opts["G"] * X.opts["M_phys"]
-    assert 0.9 < X.U[0] / (GM / X.li[0]) < 1.2
-    # dP = rho dU (compared at the outer half, where P is small enough to
+    assert 0.9 < -X.U[0] / (GM / X.li[0]) < 1.2
+    # dP = -rho dU (compared at the outer half, where P is small enough to
     # compare differences):
     dP = np.diff(X.Pi)
     rho_dU = 0.5 * (X.rhoi[1:] + X.rhoi[:-1]) * np.diff(X.U)
-    np.testing.assert_allclose(dP[:100], rho_dU[:100], rtol=2e-2)
+    np.testing.assert_allclose(dP[:100], -rho_dU[:100], rtol=2e-2)
     # The potential on the level surfaces does not depend on mu:
     U_l_mu = X.get_U_l_mu(np.linspace(0, 1, 5))
     np.testing.assert_allclose(

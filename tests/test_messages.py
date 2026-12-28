@@ -5,7 +5,7 @@ import warnings
 import numpy as np
 import pytest
 
-from PyToF import ClassToF
+from PyToF import ToF
 from PyToF.messages import (
     AccuracyWarning,
     ConvergenceWarning,
@@ -132,7 +132,7 @@ def test_relax_to_shape_summary(capsys):
 
 
 def test_simpson_fallback_warns_even_when_quiet():
-    X = ClassToF.ToF(
+    X = ToF(
         N=128, M_phys=1e24, R_phys=[1e6, "mean"], Period=np.inf, order=4
     )
     X.li = 1e6 * np.linspace(1, 1e-3, 128) ** 1.5  # non-uniform grid
@@ -152,7 +152,7 @@ def test_non_equidistant_grid_warns_in_get_NMoI():
 
 @pytest.mark.filterwarnings("ignore::PyToF.messages.AccuracyWarning")
 def test_atmosphere_transition_is_reported(capsys):
-    X = ClassToF.ToF(
+    X = ToF(
         N=128,
         R_ref=71492000,
         verbosity=2,
@@ -190,7 +190,7 @@ def test_shape_not_converging_warns():
 
 
 def test_barotrope_not_converging_warns_and_names_the_limit():
-    X = ClassToF.ToF(N=64, order=4, R_ref=71492000, max_iter_relax_barotrope=3)
+    X = ToF(N=64, order=4, R_ref=71492000, max_iter_relax_barotrope=3)
     X.set_barotrope(polytrope_n1)
     with pytest.warns(
         ConvergenceWarning, match="max_iter_relax_barotrope = 3"
@@ -208,7 +208,7 @@ def test_inconsistent_radius_warns():
 
 
 def test_error_estimate_unavailable_warns():
-    X = jupiter_polytrope(4, 64, alphas=np.r_[1.0, np.zeros(11)])
+    X = jupiter_polytrope(4, 64, Cs=np.r_[1.0, np.zeros(11)])
     with pytest.warns(PyToFWarning, match="differential rotation"):
         X.get_Js_errors()
 
@@ -217,7 +217,7 @@ def test_error_estimate_unavailable_warns():
 
 
 def _polytrope(n, **kwargs):
-    X = ClassToF.ToF(**{"N": 256, "order": 4, **kwargs})
+    X = ToF(**{"N": 256, "order": 4, **kwargs})
     X.set_barotrope(lambda P, param: P ** (n / (n + 1)))
     return X
 
@@ -246,12 +246,7 @@ def test_surface_slope_warns_up_to_a_surface_pressure_of_1e6_pa(P0):
 
 
 def test_surface_slope_detector_is_blind_for_a_large_surface_pressure():
-    # Known limitation: for P0 >~ 1e7 Pa the three outermost points no longer
-    # show the singularity (estimate 0.93 > 0.9), so there is no
-    # AccuracyWarning about the surface although Simpson's rule still hits
-    # the iteration limit. The user is then only told about the missing
-    # convergence. If the detector ever becomes independent of P0, this test
-    # fails and should be replaced by a test that it warns.
+    # Known limitation: a large P0 hides the singularity.
     X = _polytrope(0.8, P0=1e7, N=1024)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -290,4 +285,72 @@ def test_surface_slope_silent_without_simpson():
 
 def test_surface_slope_option_is_validated():
     with pytest.raises(ValueError, match="between 0 and 1"):
-        ClassToF.ToF(surface_exponent_warn=1.5)
+        ToF(surface_exponent_warn=1.5)
+
+
+NEEDED = {
+    "relax_to_shape": ("li", "rhoi", "m_rot_calc"),
+    "relax_to_density": ("li", "rhoi"),
+}
+
+
+@pytest.mark.parametrize(
+    "method, missing",
+    [(method, name) for method, names in NEEDED.items() for name in names],
+)
+def test_untouched_input_warns(method, missing):
+    X = ToF(N=64)
+    for name in NEEDED[method]:
+        if name != missing:
+            setattr(X, name, getattr(X, name) * 1.0)  # a new, equal object
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        getattr(X, method)()
+    messages = [str(w.message) for w in caught]
+    assert [m for m in messages if f"default value of ToF.{missing}." in m]
+
+
+@pytest.mark.parametrize("method", NEEDED)
+def test_inputs_set_in_place_or_anew_do_not_warn(method):
+    X = ToF(N=64)
+    X.li = X.li.copy()  # the default grid, chosen on purpose
+    X.rhoi[:] = 2 * X.rhoi + 1  # changed in place
+    X.m_rot_calc = X.m_rot_calc * 1.0
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        getattr(X, method)()
+    assert not [w for w in caught if "default value" in str(w.message)]
+
+
+def _relaxed(**kwargs):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        return jupiter_polytrope(**kwargs)
+
+
+def test_error_estimates_warn_for_loose_tolerances():
+    X = _relaxed(drho_tol=1e-3)
+    with pytest.warns(AccuracyWarning, match="drho_tol = 1e-03"):
+        X.get_Js_errors()
+
+
+def test_error_estimates_warn_without_convergence():
+    X = _relaxed(max_iter_relax_barotrope=3)
+    with pytest.warns(AccuracyWarning, match="did not converge"):
+        X.get_Js_errors()
+
+
+@pytest.mark.parametrize("tol", [1e-10, 1e-8])
+def test_error_estimates_silent_for_sufficient_tolerances(tol):
+    X = _relaxed(dJ_tol=tol, drot_tol=tol, drho_tol=tol)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        X.get_Js_errors()
+
+
+def test_error_estimates_forget_the_relaxation_after_reset():
+    X = _relaxed(drho_tol=1e-3)
+    X.reset()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        X.get_Js_errors()

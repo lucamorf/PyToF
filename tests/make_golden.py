@@ -1,8 +1,5 @@
 """
-Regenerate tests/golden/golden.json from the *current* code.
-
-Run deliberately (`python -m tests.make_golden`), only when a physics change is
-intended, and review the resulting git diff of golden.json before committing.
+Regenerate golden.json, only after an intended physics change.
 """
 
 import json

@@ -1,8 +1,5 @@
 """
-Model setups shared by the tests and by make_golden.py.
-
-Keeping them in one place guarantees that the golden-master file and the
-regression test always describe exactly the same calculation.
+Model setups shared by the tests and make_golden.py.
 """
 
 import importlib.util
@@ -11,14 +8,9 @@ from pathlib import Path
 import numpy as np
 from scipy.integrate import trapezoid
 
-from PyToF import ClassToF
+from PyToF import ToF
 
-# Literature reference values live in accuracy/references.py, shared with the
-# accuracy notebook (so notebook and tests cannot disagree). Wisdom &
-# Hubbard (2016), Icarus 267, 315, doi:10.1016/j.icarus.2015.12.030:
-# closed-form (Bessel function) solution for a rotating n=1 polytrope with
-# P = rho^2, order of entries: [R_eq/R_mean, J2, J4, ..., J20]; R_mean is
-# the angular mean radius, R_m * (1 + s0) in PyToF's (volume-equivalent) R_m.
+# Literature values, see accuracy/references.py
 _spec = importlib.util.spec_from_file_location(
     "pytof_references",
     Path(__file__).resolve().parents[1] / "accuracy" / "references.py",
@@ -36,7 +28,7 @@ def polytrope_n1(P, param=None):
 
 def jupiter_polytrope(order=4, N=256, **kwargs):
     """Relaxed Jupiter-like n=1 polytrope, the W&H 2016 benchmark setup."""
-    X = ClassToF.ToF(N=N, order=order, R_ref=R_JUPITER, **kwargs)
+    X = ToF(N=N, order=order, R_ref=R_JUPITER, **kwargs)
     X.set_barotrope(polytrope_n1)
     X.relax_to_barotrope()
     return X
@@ -46,15 +38,14 @@ def uniform_sphere(
     N=1024, period=np.inf, radius=1e6, rho=1000.0, order=4, **kwargs
 ):
     """
-    Relaxed constant-density body (sphere for period=inf). Further keyword
-    arguments are passed on to ToF and override the defaults set here.
+    Relaxed constant-density body.
     """
     radii = radius * np.linspace(1, 1e-3, N)
     mass = -4 * np.pi * trapezoid(rho * np.ones(N) * radii**2, x=radii)
     options = dict(
         N=N, M_phys=mass, R_phys=[radius, "mean"], Period=period, order=order
     )
-    X = ClassToF.ToF(**{**options, **kwargs})
+    X = ToF(**{**options, **kwargs})
     X.li = radii
     X.rhoi = rho * np.ones(N)
     X.m_rot_calc = (
@@ -69,7 +60,7 @@ def uniform_sphere(
 # ----------------------------------------------------------------------
 
 # Differential-rotation coefficients of Wisdom & Hubbard (2016), in m^2 s^-2:
-ALPHAS_WH16 = references.alphas_array(references.ALPHAS_DR2)
+CS_WH16 = references.Cs_array(references.CS_DR2)
 
 # Concentric Maclaurin Spheroid result with the differential rotation above
 # ("CMSDR2"), W&H 2016: [J2, J4, J6]:
@@ -96,7 +87,7 @@ def _density_case():
     radius, rho0 = 1e6, 1000.0
     radii = radius * np.linspace(1, 1e-3, N)
     mass = -4 * np.pi * trapezoid(rho0 * np.ones(N) * radii**2, x=radii)
-    X = ClassToF.ToF(
+    X = ToF(
         N=N,
         M_phys=mass,
         R_phys=[radius, "mean"],
@@ -122,7 +113,7 @@ def _atmosphere_case():
     N, radius = 256, 1e6
     radii = radius * np.linspace(1, 1e-3, N)
     mass = -4 * np.pi * trapezoid(1000.0 * np.ones(N) * radii**2, x=radii)
-    X = ClassToF.ToF(
+    X = ToF(
         N=N,
         M_phys=mass,
         R_phys=[radius, "mean"],
@@ -146,12 +137,8 @@ GOLDEN_CASES = {
         7, 256, use_simpson=False
     ),
     "jupiter_o7_binned": lambda: jupiter_polytrope(7, 512, n_bin=128),
-    "jupiter_o7_diffrot": lambda: jupiter_polytrope(
-        7, 256, alphas=ALPHAS_WH16
-    ),
-    "jupiter_o10_diffrot": lambda: jupiter_polytrope(
-        10, 256, alphas=ALPHAS_WH16
-    ),
+    "jupiter_o7_diffrot": lambda: jupiter_polytrope(7, 256, Cs=CS_WH16),
+    "jupiter_o10_diffrot": lambda: jupiter_polytrope(10, 256, Cs=CS_WH16),
     "spheroid_o4": lambda: uniform_sphere(N=256, period=24 * 3600, order=4),
     "density_o4": _density_case,
     "atmosphere_o4": _atmosphere_case,

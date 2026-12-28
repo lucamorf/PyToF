@@ -1,9 +1,5 @@
 """
-Write the options table of README.md from PyToF.options.Options.describe().
-
-Run `python -m tests.make_readme` after changing an option, its default or its
-description; tests/test_readme.py fails while the README is out of date. The
-table sits between the two marker comments in the README.
+Write the options table of README.md.
 """
 
 from pathlib import Path

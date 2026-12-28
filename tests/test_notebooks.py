@@ -1,11 +1,5 @@
 """
-Execute the tutorial notebooks and the quick accuracy notebook.
-
-Slow (a few minutes) and needs jupyter, so it is skipped unless you ask for it:
-
-    PYTOF_TEST_NOTEBOOKS=1 pytest tests/test_notebooks.py
-
-(the accuracy notebook runs in mode "quick" here; "full" takes a few minutes.)
+Execute the notebooks, only with PYTOF_TEST_NOTEBOOKS=1.
 """
 
 import os
@@ -34,11 +28,12 @@ def test_notebook_runs(path, monkeypatch):
     ).execute()
 
 
-def test_accuracy_quick_matches_shipped_tables(monkeypatch):
+def test_accuracy_matches_shipped_tables(monkeypatch):
     nbformat = pytest.importorskip("nbformat")
     nbclient = pytest.importorskip("nbclient")
     monkeypatch.setenv("PYTHONPATH", str(ROOT))
-    monkeypatch.setenv("ACCURACY_MODE", "quick")
+    # leave the figures in accuracy/images/ as they are:
+    monkeypatch.setenv("ACCURACY_SAVE_FIGURES", "0")
     path = ROOT / "accuracy" / "accuracy.ipynb"
     nb = nbformat.read(path, as_version=4)
     nbclient.NotebookClient(
@@ -51,4 +46,5 @@ def test_accuracy_quick_matches_shipped_tables(monkeypatch):
         for o in c.outputs
     )
     # the recomputed error table entries must equal the shipped ones
-    assert "largest relative deviation: 0.0e+00" in text, text[-500:]
+    exact = "largest relative deviation over all N, binnings, orders: 0.0e+00"
+    assert text.count(exact) == 2, text[-500:]  # Simpson and trapezoid

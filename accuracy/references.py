@@ -1,9 +1,5 @@
 """
-Reference solutions used by the accuracy notebook and the test suite.
-
-Every number in this file comes from the literature (or is derived, as said
-in the comment) and nothing is fitted to PyToF. The tests import from here
-(``tests/cases.py``), so the accuracy notebook and the tests cannot disagree.
+Reference solutions from the literature.
 """
 
 import numpy as np
@@ -13,30 +9,18 @@ JUPITER_RADIUS = (
     71492000.0  # m, equatorial radius used for the J_2n of Jupiter
 )
 
-# Measured J_2 of Jupiter (Juno), reference radius JUPITER_RADIUS, without the
-# permanent tide of the satellites (6.72e-8; with it, J_2 = 14696.5735e-6
-# +/- 0.0017e-6). Value and uncertainty: (J_2, sigma), as used in
-# Militzer, B. and Hubbard, W. B., arXiv:2401.12166 (2024), who take them from
-# Durante, D. et al., "Jupiter's Gravity Field Halfway Through the Juno
-# Mission", Geophys. Res. Lett. 47, e2019GL086572 (2020),
-# doi:10.1029/2019GL086572.
+# J_2 of Jupiter (Juno) without the tide, (value, sigma), Durante et al.
+# (2020), doi:10.1029/2019GL086572, as in arXiv:2401.12166.
 JUNO_J2 = (14696.5063e-6, 0.0006e-6)
 
-# --------------------------------------------------------------------------
-# Gravitational moments of Jupiter-like polytropes
-# --------------------------------------------------------------------------
-# Wisdom, J. and Hubbard, W. B., "Differential rotation in Jupiter: A
-# comparison of methods", Icarus 267, 315-322 (2016),
-# doi:10.1016/j.icarus.2015.12.030.
-#
-# Rotating n=1 polytrope (P = rho^2), solid-body rotation, m = 0.089195487
-# (the Jupiter value used in the paper), closed-form (Bessel function)
-# solution. Entries: [R_eq/R, J2, J4, ..., J20] (Table 3, column Bessel).
-# NOTE: R here is the *angular mean* radius of the surface, the radius of
-# r = R s [1 + eta(s, mu)] with the shape function eta = sum_{l>0} a_l P_l(mu), no P_0
-# term (Eqs. 3-5 of the paper; R_eq = R [1 + eta(1, 0)]). PyToF's R_m is the
-# volume-equivalent radius, R = R_m (1 + s0) with s0 = X.figure_functions[0][0]
-# (-3.9e-4 for this polytrope), so R_eq/R = X.R_eq_to_R_m / (1 + s0).
+# J_2 of Saturn (Cassini) with the tide, (value, sigma), Iess et al. (2019),
+# doi:10.1126/science.aat2965
+SATURN_J2_RADIUS = 60330000.0  # m
+CASSINI_J2 = (16290.573e-6, 0.028e-6)
+
+# Rotating n=1 polytrope, Bessel solution [R_eq/R, J2, ..., J20] of Wisdom &
+# Hubbard (2016), doi:10.1016/j.icarus.2015.12.030. R is the angular mean
+# radius, so R_eq/R = X.R_eq_to_R_m / (1 + s0).
 Bessel = np.array(
     [
         1.022875431133174e0,
@@ -53,9 +37,7 @@ Bessel = np.array(
     ]
 )
 
-# Same paper: the Concentric Maclaurin Spheroid method (CMS) with barotropic
-# differential rotation, two different wind profiles (DR2: A2..A8 below,
-# DR3: A2..A20 below). R_eq/R is not given (nan).
+# Same paper: CMS results for the wind profiles DR2 and DR3.
 CMSDR2 = np.array(
     [
         np.nan,
@@ -87,9 +69,8 @@ CMSDR3 = np.array(
     ]
 )
 
-# Differential rotation parameters of the two wind profiles above, in
-# m^2 s^-2 (the `alphas` option of PyToF), taken from the same paper.
-ALPHAS_DR2 = (
+# C_2i of DR2 and DR3 in m^2 s^-2 (option Cs of PyToF):
+CS_DR2 = (
     np.array(
         [
             -5.8954166431924311100e-2,
@@ -100,7 +81,7 @@ ALPHAS_DR2 = (
     )
     * 1e6
 )
-ALPHAS_DR3 = (
+CS_DR3 = (
     np.array(
         [
             -5.4553556626624011283e-1,
@@ -119,45 +100,26 @@ ALPHAS_DR3 = (
 )
 
 
-def alphas_array(alphas):
-    """Pad a list of alphas with zeros to the length PyToF expects (12)."""
+def Cs_array(Cs):
+    """Pad a list of the C_2i with zeros to the length PyToF expects (12)."""
     out = np.zeros(12)
-    out[: len(alphas)] = alphas
+    out[: len(Cs)] = Cs
     return out
 
 
-# --------------------------------------------------------------------------
-# Normalized moment of inertia, I / (M R^2), of simple bodies
-# --------------------------------------------------------------------------
-# Spherical case, textbook values. For a rotating body of constant density the
-# moment of inertia scales with the squared equatorial radius, which is why
-# the notebooks multiply with R_eq_to_R_m**2.
+# Normalized moment of inertia of spheres:
 NMOI_SPHERE_CONSTANT_DENSITY = 2 / 5
 NMOI_SPHERE_LINEAR_DENSITY = 4 / 15  # rho = rho_c * r / R
 
 
-# --------------------------------------------------------------------------
-# Love functions K_n of spheres with analytical density profiles
-# --------------------------------------------------------------------------
-# Gavrilov, S. V., Zharkov, V. N. and Leontev, V. V., "Influence of tides on
-# the gravitational field of Jupiter", Soviet Astronomy 19, 618-621 (1976).
-# Three density profiles with closed-form (or rapidly converging series)
-# solutions of the perturbation equation:
-#   "linear":     rho = 4 rho_mean (1 - x)
-#   "quadratic":  rho = 2.5 rho_mean (1 - x^2)
-#   "polytropic": rho = pi^2/3 rho_mean sin(pi x) / (pi x)       (n = 1)
-# with x = r/R.
+# Love functions K_n of analytical density profiles,
+# Gavrilov, Zharkov & Leontev (1976), Soviet Astronomy 19, 618. x = r/R.
 
 
 def two_layer_k2(r_core, rho_core, rho_mantle, radius=1.0):
     """
-    k_2 of a non-rotating fluid planet of two homogeneous layers, Eq. (2) of
-    Consorzi, A., Melini, D. and Spada, G., "Relation between the moment of
-    inertia and the k2 Love number of fluid extra-solar planets", A&A 676, A21
-    (2023), doi:10.1051/0004-6361/202346352, arXiv:2307.03583, who attribute
-    the closed form to Ragazzo (2020). The paper gives the Love number divided
-    by the homogeneous value 3/2, as a function of z = r_core / radius and
-    alpha = (rho_core - rho_mantle) / rho_core.
+    k_2 of a two-layer planet, Eq. (2) of Consorzi et al. (2023),
+    doi:10.1051/0004-6361/202346352, divided there by 3/2.
     """
 
     z = r_core / radius
@@ -172,11 +134,7 @@ def two_layer_k2(r_core, rho_core, rho_mantle, radius=1.0):
 
 def love_cases(rho_mean, radius, G, n_terms=50):
     """
-    Analytical density, gravity, T_n and K_n of the three profiles.
-
-    Returns a dict name -> dict(rho=f(r), g=f(r), T=f(r, n), K=f(r, n)),
-    all in SI units, r an array in m, n the degree (>= 2) of the Love
-    function.
+    Analytical rho, g, T_n and K_n of the three density profiles.
     """
 
     def _series(n, ratio, step, num_k, den_k):

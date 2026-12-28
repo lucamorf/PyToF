@@ -1,19 +1,6 @@
 """
-Options of the ToF class.
-
-All options are fields of :class:`Options` with a default, a one-line
-description and a group. They are set via the keyword arguments of ``ToF``
-and can be read and changed afterwards like dictionary entries::
-
-    X = ToF(N=2**12, order=7)
-    X.opts["order"]            # 7
-    X.opts["verbosity"] = 2    # validated, unknown names are rejected
-
-``Options.describe()`` returns the table of all options as Markdown.
-
-Options only ever hold what the *user* asked for. Quantities that PyToF
-determines while running (e.g. a fallback to the trapezoid rule) are stored
-on the ToF object, never here.
+Options of the ToF class, set as keyword arguments of ToF and stored in
+ToF.opts. Options.describe() returns their table.
 """
 
 import copy
@@ -45,17 +32,7 @@ _JS = [
 ]
 
 # Options that were renamed. The old names keep working but warn.
-RENAMED = {
-    "MaxIterShape": "max_iter_relax_shape",
-    "MaxIterUpdate": "max_iter_density_update",
-    "MaxIterBar": "max_iter_relax_barotrope",
-    "MaxIterDen": "max_iter_relax_density",
-    "max_iter_shape": "max_iter_relax_shape",
-    "max_iter_update": "max_iter_density_update",
-    "max_iter_barotrope": "max_iter_relax_barotrope",
-    "max_iter_density": "max_iter_relax_density",
-    "baro_param_init": "baro_param",
-}
+RENAMED = {"alphas": "Cs"}
 
 RADIUS_KINDS = ("equatorial", "mean", "polar")
 ORDERS = (4, 7, 10)
@@ -74,142 +51,140 @@ class Options:
     # ------------------------------------------------------------ numerics
     N: int = _option(
         2**10,
-        "Number of level surfaces, i.e. grid points: the nested surfaces of "
-        "constant density into which the planet is divided, each labelled by "
-        "its mean radius (ToF.li).",
+        "Number of level surfaces, which are the grid points of the model. "
+        "Each one is a surface of constant density and is labelled by its "
+        "volumetric mean radius (ToF.li).",
         "numerics",
     )
     n_bin: int = _option(
         -1,
-        "Number of bins for the figure functions; -1 or N means no binning, "
-        "positive values smaller than N are faster but less accurate.",
+        "Number of bins used to speed up the calculation of the figure "
+        "functions. Positive values smaller than N are faster but less "
+        "accurate. The values -1 and N switch binning off.",
         "numerics",
     )
     order: int = _option(
         4,
-        "Theory of Figures order: 4, 7 or 10. Higher orders are slower and "
-        "more accurate.",
+        "Order of the Theory of Figures, which can be 4, 7 or 10. Higher "
+        "orders are more accurate but slower.",
         "numerics",
     )
     use_simpson: bool = _option(
         True,
-        "PyToF uses Simpson's rule (otherwise the trapezoid rule) for "
-        "internal integral calculations if True. PyToF falls back to the "
-        "trapezoid rule on its own if Simpson's rule becomes unstable, see "
-        "ToF.simpson_in_use.",
+        "PyToF integrates with Simpson's rule if True and with the trapezoid "
+        "rule if False. It also switches to the trapezoid rule on its own if "
+        "Simpson's rule becomes unstable. The attribute ToF.simpson_in_use "
+        "shows which rule is in use.",
         "numerics",
     )
     surface_exponent_warn: float = _option(
         0.9,
-        "Warn if the density near the surface behaves like (R - r)^n with "
-        "n below this value (an infinite slope at the surface, e.g. a "
-        "polytrope with index n < 1), because Simpson's rule may then "
-        "converge slowly, see the tutorial on numerics. The exponent is "
-        "estimated from the three outermost grid points in the third "
-        "iteration of relax_to_barotrope() / relax_to_density(); it is "
-        "slightly below the true n (0.86 for n = 0.8), so the default 0.9 "
-        "flags n of about 0.85 and below. 0 switches the check off.",
+        "PyToF warns if the density near the surface behaves like (R - r)^n "
+        "with n below this value, because Simpson's rule may then converge "
+        "slowly. The estimate of n is slightly too low, so the default of 0.9"
+        " flags n of about 0.85 and below. A value of 0 switches the warning "
+        "off.",
         "numerics",
     )
     simpson_check: bool = _option(
         True,
-        "If True, PyToF gives up Simpson's rule for the trapezoid rule when "
-        "it produces a non-monotonic enclosed mass or pressure (see "
-        "ToF.simpson_in_use). If False, Simpson's rule stays in use whatever "
-        "happens, which is meant to see where it fails in the debug plots.",
+        "Only meant for diagnostics and development: leave it at True in "
+        "normal use. If True, PyToF switches to the trapezoid rule when "
+        "Simpson's rule gives an unphysical enclosed mass or pressure. If "
+        "False, Simpson's rule stays in use, so that the failure can be "
+        "examined in the debug plots, and the calculation may fail or give "
+        "wrong results.",
         "numerics",
     )
     dJ_tol: float = _option(
         1e-10,
-        "Relative tolerance of the gravitational moments to quantify "
-        "convergence.",
+        "Relative tolerance for the convergence of the gravitational "
+        "harmonics.",
         "numerics",
     )
     drot_tol: float = _option(
         1e-10,
-        "Relative tolerance of the rotational parameter to quantify "
-        "convergence.",
+        "Relative tolerance for the convergence of the rotational parameter.",
         "numerics",
     )
     drho_tol: float = _option(
         1e-10,
-        "Relative tolerance of the densities to quantify convergence.",
+        "Relative tolerance for the convergence of the densities.",
         "numerics",
     )
     max_iter_relax_shape: int = _option(
         100,
-        "Maximum number of iterations of relax_to_shape(). One iteration is "
-        "one full pass of the Theory of Figures algorithm. ",
+        "Maximum number of iterations of relax_to_shape(). Each iteration is "
+        "one full pass of the Theory of Figures algorithm.",
         "numerics",
     )
     max_iter_relax_barotrope: int = _option(
         100,
-        "Maximum number of iterations of relax_to_barotrope(). Each iteration "
-        "includes up to two passes of the Theory of Figures algorithm and up "
-        "to max_iter_density_update density updates. Must be an integer >= 2.",
+        "Maximum number of iterations of relax_to_barotrope(), which must be "
+        "an integer of at least 2. Each iteration updates both the shape and "
+        "the densities of the planet.",
         "numerics",
     )
     max_iter_relax_density: int = _option(
         100,
-        "Maximum number of iterations of relax_to_density(). Each iteration "
-        "includes up to two passes of the Theory of Figures algorithm and up "
-        "to max_iter_density_update density updates. Must be an integer "
-        ">= 2.",
+        "Maximum number of iterations of relax_to_density(), which must be an"
+        " integer of at least 2. Each iteration updates both the shape and "
+        "the pressure of the planet.",
         "numerics",
     )
     max_iter_density_update: int = _option(
         100,
-        "Maximum number of iterations of the inner density update that runs "
-        "once per iteration of relax_to_barotrope() and relax_to_density(). "
-        "It repeats the update of the densities (relevant if a barotrope or "
-        "an atmosphere model are supplied) until they change by less than "
-        "drho_tol. Must be an integer >= 2.",
+        "Maximum number of density updates within one iteration of "
+        "relax_to_barotrope() or relax_to_density(), which must be an integer"
+        " of at least 2. The updates stop once the densities change by less "
+        "than drho_tol.",
         "numerics",
     )
     # -------------------------------------------------------------- output
     verbosity: int = _option(
         0,
-        "How much PyToF prints; warnings are always issued. 0: quiet; "
-        "1: one summary line per iteration; 2: also timings, the atmosphere "
-        "transition and the boundary conditions of the Love number "
-        "calculation; 3: also one line per iteration and every "
-        "renormalization of radius and mass.",
+        "Controls how much PyToF prints, while warnings are always shown. "
+        "Level 0 is quiet and level 1 prints a summary of each relaxation. "
+        "Level 2 adds timings and other details, and level 3 also reports "
+        "every iteration.",
         "output",
     )
     debug_plot: object = _option(
         False,
-        "Draw one debug figure per iteration of relax_to_barotrope() / "
-        "relax_to_density() and one per iteration of the Theory of Figures "
-        "algorithm (very slow, needs matplotlib). 'show' displays them "
-        "(e.g. in a notebook), 'save' (or True) writes PNG files into the "
-        "current working directory, False draws nothing.",
+        "Draws a figure at each iteration of the relaxation and of the Theory"
+        " of Figures algorithm, which is very slow and needs matplotlib. The "
+        "value 'show' displays the figures and 'save' or True writes them as "
+        "PNG files to the current directory. False draws nothing.",
         "output",
     )
     debug_primed: bool = _option(
         False,
-        "Which volume integrals the debug figure of the Theory of Figures "
-        "algorithm shows: the unprimed S_2j (False) or the primed S'_2j "
-        "(True).",
+        "Selects the volume integrals shown in the debug figures of the "
+        "Theory of Figures algorithm. True shows the primed integrals and "
+        "False the unprimed ones.",
         "output",
     )
     # -------------------------------------------------------------- planet
-    G: float = _option(_G, "Gravitational constant in SI units.", "planet")
+    G: float = _option(
+        _G, "Gravitational constant in m^3 kg^-1 s^-2.", "planet"
+    )
     M_phys: float = _option(
         _GM / _G,
-        "Mass of the planet in SI units (Jupiter by default).",
+        "Mass of the planet in kg. The default is the mass of Jupiter.",
         "planet",
     )
     R_phys: list = _option(
         lambda: [_RADIUS, "equatorial"],
-        "Physical radius in SI units and its kind: [value, 'equatorial' | "
-        "'mean' | 'polar']  (Jupiter by default).",
+        "Radius of the planet in m and its kind, given as [value, kind]. The "
+        "kind is 'equatorial', 'mean' or 'polar'. The default is the "
+        "equatorial radius of Jupiter.",
         "planet",
         factory=True,
     )
     R_ref: float = _option(
         None,
-        "Reference radius for the definition of the Js in SI units; "
-        "defaults to the value in R_phys.",
+        "Reference radius in m for the definition of the gravitational "
+        "harmonics. The default is the radius given in R_phys.",
         "planet",
     )
     Period: float = _option(
@@ -218,42 +193,53 @@ class Options:
         / np.sqrt(
             (126686536.1 * (1000) ** 3 * _ROTATIONAL_PARAMETER) / (_RADIUS**3)
         ),
-        "Rotation period in SI units (Jupiter by default).",
+        "Rotation period of the planet in s. The default is the period of "
+        "Jupiter.",
         "planet",
     )
-    P0: float = _option(0, "Surface pressure in SI units.", "planet")
-    alphas: np.ndarray = _option(
+    P0: float = _option(
+        0,
+        "Pressure in Pa at the surface of the planet. The surface is the "
+        "outermost level surface of the model, i.e. the first entry of the "
+        "arrays ToF.li, ToF.rhoi and ToF.Pi.",
+        "planet",
+    )
+    Cs: np.ndarray = _option(
         lambda: np.zeros(12),
-        "Barotropic differential rotation parameters in m^2 s^-2 "
-        "(typically ~1e5; much smaller values have no visible effect).",
+        "Coefficients C2 to C24 in m^2 s^-2 that describe differential "
+        "rotation on cylinders, as in Wisdom & Hubbard (2016). Typical values"
+        " are about 1e5, and missing entries are zero. The tutorial on "
+        "differential rotation gives the definition.",
         "planet",
         factory=True,
     )
     # --------------------------------------------------------------- model
     baro_param: object = _option(
         None,
-        "Parameters of the barotrope set via set_barotrope(): the barotrope "
-        "is called as f(P, baro_param). Any object, e.g. a number or a list.",
+        "Parameters of the barotrope that is set with set_barotrope(). The "
+        "barotrope is called as f(P, baro_param), so any object can be used.",
         "model",
     )
     use_atmosphere: bool = _option(
         False,
-        "Use an atmospheric model for the outermost densities.",
+        "If True, an atmosphere model sets the densities in the outermost "
+        "part of the planet.",
         "model",
     )
     atmosphere: object = _option(
         None,
-        "Function atmosphere(mean_level_surface, pressure) returning the "
-        "density of the atmospheric model.",
+        "Function that returns the densities of the atmosphere model. It is "
+        "called with the volumetric mean radii of the level surfaces and the "
+        "pressures, "
+        "in this order.",
         "model",
     )
     atmosphere_until: float = _option(
         None,
-        "Pressure in SI units at which the atmospheric model may end "
-        "earliest.",
+        "Pressure in Pa down to which the atmosphere model is applied, "
+        "starting from the surface.",
         "model",
     )
-    H: float = _option(0.0, "WORK IN PROGRESS", "model")
 
     # ------------------------------------------------------------ creation
     @classmethod
@@ -414,8 +400,7 @@ class Options:
     @classmethod
     def describe(cls):
         """
-        All options as a Markdown table (for the README). Meant to be shown
-        with ``IPython.display.Markdown(Options.describe())``.
+        All options as a Markdown table.
         """
 
         def cell(text):
@@ -426,7 +411,7 @@ class Options:
             # Show identifiers (names with an underscore or a dot, calls like
             # relax_to_shape()) as code so that Markdown cannot misread them.
             text = re.sub(
-                r"(?<![\w.])(?!(?:i\.e|e\.g)\b)\w+(?:[._]\w+)+(?:\(\))?"
+                r"(?<![\w.])(?!(?:i\.e|e\.g|\d+\.\d+)\b)\w+(?:[._]\w+)+(?:\(\))?"
                 r"|\b\w+\(\)",
                 r"`\g<0>`",
                 text,

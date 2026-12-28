@@ -4,7 +4,7 @@
 
 from importlib.metadata import PackageNotFoundError, version
 
-from PyToF.ClassToF import ToF as ToF
+from PyToF.model import ToF as ToF
 
 try:
     __version__ = version("PyToF")

@@ -26,7 +26,7 @@ def default_opts():
     # Numerical parameters: #
     #########################
     opts["order"] = 4  # Determines the Theory of Figures order used by
-    # AlgoToF. Available options: 4, 7, 10.
+    # algorithm.py. Available options: 4, 7, 10.
     opts["n_bin"] = -1  # Numbers of bins for calculation speed-up, -1 or
     # n_bin==N means that the figure functions will be calculated for all the
     # points supplied.
@@ -41,10 +41,8 @@ def default_opts():
     # state of the calculation, makes the code very slow.
     opts["use_simpson"] = True  # If True, Simpson's rule will be used for
     # the integrals, otherwise the trapezoidal rule.
-    opts["simpson_check"] = True  # If True, Simpson's rule is given up for
-    # the trapezoid rule if S_0 becomes non-monotonic. If False, Simpson's rule
-    # stays in use whatever happens (to see the failure in the debug plot).
-    opts["debug_label"] = ""  # Text for the title of the debug plots.
+    opts["simpson_check"] = True  # Give up Simpson if unstable
+    opts["debug_label"] = ""  # Text shown in the debug plots.
     opts["debug_primed"] = False  # If True, the debug plots show the primed
     # volume integrals S'_2j instead of the unprimed S_2j.
     ########################
@@ -53,13 +51,9 @@ def default_opts():
     opts["R_ref"] = 1  # Reference radius, normalisation constant for
     # gravitational moment definition.
     opts["ss_initial"] = None  # Initial guess for the figure functions,
-    # important for successive AlgoToF calls.
-    opts["alphas"] = np.zeros(4)  # Differential rotation parameters
-    #####################
-    # Work in progress: #
-    #####################
-    opts["H"] = 0.0  # Exponential decay parameter
-
+    # important for successive Algorithm calls.
+    opts["alphas"] = np.zeros(4)  # Unitless alpha_2i of the differential
+    # rotation (ToF converts its option Cs, the C_2i in m^2 s^-2, to these)
     return opts
 
 
@@ -146,9 +140,9 @@ def Algorithm(mean_l, rho, m_rot, **kwargs):
         new_Js, R_eq_to_R_m, R_po_to_R_m = B111(ss, SS, R_m_to_R_ref, opts)
 
         if opts["debug_plot"]:
-            from PyToF.PlotDebugToF import debug_AlgoToF_plot
+            from PyToF.debug_plots import debug_algorithm_plot
 
-            debug_AlgoToF_plot(
+            debug_algorithm_plot(
                 z=z,
                 domain=rho / rho_bar,
                 fs=fs,
@@ -594,9 +588,6 @@ def B1215(ssarray, SSarray, m_rot, z, opts):
     alpha22 = opts["alphas"][11]
 
     # Calculate As:
-    if opts["H"] != 0:
-        raise NotImplementedError("H unequal to zero is not yet implemented!")
-
     # ruff: noqa: E501
     # fmt: off
     if opts['order'] == 4:
@@ -1108,9 +1099,6 @@ def B4(ss, SS, m_rot, z, opts):
     alpha22 = opts["alphas"][11]
 
     # Calculate A0:
-    if opts["H"] != 0:
-        raise NotImplementedError("H unequal to zero is not yet implemented!")
-
     # ruff: noqa: E501
     # fmt: off
     if opts['order'] == 4:

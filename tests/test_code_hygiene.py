@@ -11,14 +11,12 @@ PACKAGE = Path(__file__).resolve().parents[1] / "PyToF"
 
 
 @pytest.mark.parametrize(
-    "module", ["AlgoToF.py", "FunctionsToF.py", "ClassToF.py"]
+    "module",
+    ["algorithm.py", "solvers.py", "model.py", "decaying_winds.py"],
 )
 def test_no_discarded_expressions(module):
     """
-    A statement that is a bare expression computes a value and drops it. In
-    the generated ToF code this is the signature of a forgotten assignment,
-    e.g. a missing `A0 +=` in front of a Mathematica export (which silently
-    ignored the order-10 differential-rotation term of A0 for a year).
+    A bare expression is a forgotten assignment (e.g. A0 +=).
     """
     tree = ast.parse((PACKAGE / module).read_text())
     harmless = (ast.Call, ast.Constant, ast.Await, ast.Yield, ast.YieldFrom)

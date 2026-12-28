@@ -1,4 +1,4 @@
-"""Smoke tests of the debug plots (PlotDebugToF) and of the lazy import."""
+"""Smoke tests of the debug plots (debug_plots.py) and of the lazy import."""
 
 import subprocess
 import sys
@@ -6,7 +6,7 @@ import sys
 import numpy as np
 import pytest
 
-from PyToF import ClassToF
+from PyToF import ToF
 from PyToF.messages import PressureError
 from tests.cases import R_JUPITER, jupiter_polytrope
 
@@ -36,10 +36,10 @@ def test_debug_plot_saves_one_large_figure_per_iteration(
     jupiter_polytrope(N=32, debug_plot=debug_plot, max_iter_relax_barotrope=2)
     names = {p.name for p in tmp_path.glob("*.png")}
     assert "debug_relax_barotrope_0.png" in names
-    assert "debug_AlgoToF_0.png" in names
+    assert "debug_algorithm_0.png" in names
     # one per iteration: two shape calls of two steps each, one relax figure
     assert sum(n.startswith("debug_relax_") for n in names) == 1
-    assert sum(n.startswith("debug_AlgoToF_") for n in names) >= 4
+    assert sum(n.startswith("debug_algorithm_") for n in names) >= 4
 
 
 @pytest.mark.filterwarnings("ignore::PyToF.messages.ConvergenceWarning")
@@ -56,7 +56,7 @@ def test_debug_plot_show_displays_and_writes_nothing(tmp_path, monkeypatch):
 
 def test_debug_plot_option_is_validated():
     with pytest.raises(ValueError, match="debug_plot"):
-        ClassToF.ToF(debug_plot="screen")
+        ToF(debug_plot="screen")
 
 
 def test_simpson_check_off_keeps_simpson_and_plots_the_failure(
@@ -65,7 +65,7 @@ def test_simpson_check_off_keeps_simpson_and_plots_the_failure(
     """Without the check a density jump ends in a PressureError, after
     a figure was drawn."""
     monkeypatch.chdir(tmp_path)
-    X = ClassToF.ToF(
+    X = ToF(
         N=128,
         R_ref=R_JUPITER,
         simpson_check=False,
@@ -80,7 +80,7 @@ def test_simpson_check_off_keeps_simpson_and_plots_the_failure(
 
 
 def test_simpson_check_on_is_the_default_and_falls_back():
-    X = ClassToF.ToF(N=128, R_ref=R_JUPITER)
+    X = ToF(N=128, R_ref=R_JUPITER)
     assert X.opts["simpson_check"] is True
     X.set_barotrope(_jump)
     with pytest.warns(Warning, match="trapezoid"):
@@ -100,4 +100,4 @@ def test_debug_primed_selects_the_volume_integrals(
         debug_primed=primed,
         max_iter_relax_barotrope=2,
     )
-    assert (tmp_path / "debug_AlgoToF_0.png").exists()
+    assert (tmp_path / "debug_algorithm_0.png").exists()

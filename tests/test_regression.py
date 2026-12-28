@@ -1,9 +1,5 @@
 """
-Golden-master test: today's numbers must not change under refactoring.
-
-This proves *stability*, not *correctness* (see test_analytical.py and
-test_literature.py for that). If a physics change is intended, regenerate with
-`python -m tests.make_golden` and review the diff of golden.json.
+Golden-master test: the numbers must not change.
 """
 
 import json
@@ -46,13 +42,13 @@ def test_reset_undoes_simpson_fallback():
     must undo that so that the next model does not depend on the last one."""
     import numpy as np
 
-    from PyToF import ClassToF
+    from PyToF import ToF
     from tests.cases import R_JUPITER, jupiter_polytrope
 
     def jump(P, param=None):
         return np.sqrt(P) * (1 + 1.0 * (P > 0.3 * np.max(P)))
 
-    X = ClassToF.ToF(N=256, R_ref=R_JUPITER)
+    X = ToF(N=256, R_ref=R_JUPITER)
     X.set_barotrope(jump)
     X.relax_to_barotrope()
     assert not X.simpson_in_use
@@ -69,7 +65,7 @@ def test_reset_undoes_simpson_fallback():
 def test_invalid_input_raises_errors_not_assertions():
     import numpy as np
 
-    from PyToF.AlgoToF import Algorithm
+    from PyToF.algorithm import Algorithm
     from PyToF.messages import PyToFError, RenormalisationError
 
     with pytest.raises(ValueError, match="m_rot is negative"):

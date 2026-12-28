@@ -1,7 +1,5 @@
 """
-Love numbers: density jumps against the analytical two-layer planet of
-Consorzi, Melini & Spada (2023), A&A 676, A21, doi:10.1051/0004-6361/202346352
-(Eq. 2, see accuracy/references.py::two_layer_k2).
+Love numbers against analytical cases.
 """
 
 import numpy as np

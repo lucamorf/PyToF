@@ -1,39 +1,7 @@
 """
-Console output of PyToF.
-
-There are two kinds of messages:
-
-* Warnings (:func:`warn`). Something may be wrong with the result, e.g. a
-  solver did not converge. They go through the standard :mod:`warnings`
-  module, so they are always shown but can be silenced or turned into errors
-  with ``warnings.simplefilter``, and ``pytest.warns`` can test for them.
-
-  Anything that can change the result belongs here, e.g. the fallback to the
-  trapezoid rule (:class:`AccuracyWarning`), never in a progress message.
-
-* Progress messages (:func:`say`). Shown only if the ToF option ``verbosity``
-  is at least the level of the message:
-
-    1  summary: one line per relax_to_shape/barotrope/density call with the
-       number of iterations and the final convergence measures
-    2  details: timings, atmosphere transition index, boundary conditions of
-       the Love number calculation
-    3  trace: one line per iteration of the relaxation loops and every
-       renormalisation of radius and mass
-
-Messages are written as plain templates; the text keeps the terminal's colour
-and every numeric ``{field}`` is highlighted, integers (counts such as
-iterations) in a different colour than floats (results), so no colour codes
-are needed at the call site::
-
-    say(verbosity, 2, "Relaxing to shape took {t:.2e} seconds.", t=elapsed)
-
-The names ``template``, ``verbosity``, ``level``, ``kind``, ``category``,
-``stacklevel`` and ``colour`` are parameters of the functions below and
-cannot be used as field names.
-
-Colours are used in terminals and Jupyter, not when output is redirected to a
-file. Set ``NO_COLOR`` to disable them or ``FORCE_COLOR`` to always use them.
+Console output of PyToF: warnings (warn) if the result may be wrong, and
+progress messages (say) depending on the option verbosity (1 summary,
+2 details, 3 every iteration). Set NO_COLOR or FORCE_COLOR for the colors.
 """
 
 import numbers
@@ -73,16 +41,13 @@ class PyToFError(RuntimeError):
 
 class PressureError(PyToFError):
     """
-    The hydrostatic pressure profile is unphysical (negative or not
-    increasing inwards), e.g. because Simpson's rule failed with
-    ``simpson_check=False``.
+    The pressure profile is negative or not monotonic.
     """
 
 
 class RenormalisationError(PyToFError):
     """
-    Rescaling the level surfaces or the densities did not reproduce the
-    physical radius or mass that was asked for.
+    Rescaling to the physical radius or mass failed.
     """
 
 
@@ -100,8 +65,7 @@ class AccuracyWarning(PyToFWarning):
 
 class RenamedWarning(PyToFWarning, FutureWarning):
     """
-    A name was changed. Being a FutureWarning it is shown by default, also
-    outside of ``__main__`` (DeprecationWarnings are hidden for most code).
+    A name was changed (FutureWarning, so it is shown by default).
     """
 
 
@@ -117,10 +81,7 @@ def _use_colour(stream):
 
 def format_message(template, colour=False, kind="info", **fields):
     """
-    Fill ``template`` with ``fields`` (``str.format`` syntax). With
-    ``colour=True`` the text gets the colour of ``kind`` ("info" is the
-    terminal's own colour) and numeric fields are highlighted: integers
-    (counts) and other numbers (results) in different colours.
+    Fill template with fields, optionally with colors.
     """
 
     if not colour:
@@ -158,9 +119,7 @@ def paint(text, kind="info"):
 
 def say(verbosity, level, template, kind="info", **fields):
     """
-    Print ``template`` if ``verbosity >= level``. ``kind`` is "info", "warn"
-    or "good" and only chooses the colour; use :func:`warn` for problems that
-    must not be missed.
+    Print template if verbosity >= level.
     """
 
     if verbosity < level:
@@ -178,9 +137,7 @@ def say(verbosity, level, template, kind="info", **fields):
 
 def warn(template, category=PyToFWarning, stacklevel=2, **fields):
     """
-    Issue a warning with the text ``template`` (``str.format`` syntax).
-    ``stacklevel=2`` attributes the warning to the caller of the function
-    calling this one, which is usually the user's code.
+    Issue a warning with the formatted template.
     """
 
     warnings.warn(
@@ -192,8 +149,7 @@ def warn(template, category=PyToFWarning, stacklevel=2, **fields):
 
 def warn_simpson_fallback(reason):
     """
-    Warn that PyToF gave up Simpson's rule for the trapezoid rule. ``reason``
-    completes the sentence "... because <reason>".
+    Warn that PyToF switched to the trapezoid rule.
     """
 
     warn(
@@ -207,9 +163,7 @@ def warn_simpson_fallback(reason):
 
 def warn_surface_slope(exponent, threshold):
     """
-    Warn that the density has a (nearly) infinite slope at the surface, which
-    Simpson's rule handles badly. ``exponent`` is the estimated n of
-    rho ~ (R - r)^n, ``threshold`` the option surface_exponent_warn.
+    Warn about an infinite density slope at the surface.
     """
 
     warn(
